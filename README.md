@@ -66,6 +66,37 @@ last row of `[0, 0, 0, 1]`. Projection matrices may change `w`.
 directly. It returns `None` for non-finite inputs, numerically singular
 matrices and inverses that overflow `f32`.
 
+## Rotations and model transforms
+
+`UnitQuat` stores a unit quaternion in `(x, y, z, w)` order. Constructors
+take radians. `from_euler(x, y, z)` rotates around fixed axes X, then Y,
+then Z, equivalent to `qz * qy * qx`. For an arbitrary axis, use
+`try_from_axis_angle` with a finite, nonzero direction. Quaternions
+`q` and `-q` describe the same rotation, so compare their effect on a
+direction when checking orientation.
+
+`Transform::from_trs` scales along the source axes, rotates about the origin
+and translates in the destination space. Negative factors reflect axes.
+A zero factor collapses an axis and makes the transform non-invertible.
+
+```rust
+use ascirox::math::{Direction, LocalSpace, Point3, Transform, UnitQuat, Vec3, WorldSpace};
+use std::f32::consts::FRAC_PI_2;
+
+let offset = Direction::<WorldSpace>::new(5.0, 0.0, 1.0);
+let turn = UnitQuat::rotation_z(FRAC_PI_2).unwrap();
+let scale = Vec3::new(2.0, 3.0, 1.0);
+let model = Transform::<LocalSpace, WorldSpace>::from_trs(offset, turn, scale).unwrap();
+
+let world = model * Point3::new(2.0, 1.0, 0.0);
+assert!((world.to_vec3() - Vec3::new(2.0, 4.0, 1.0)).length() < 1e-6);
+```
+
+For a single operation, use `translation`, `rotation`, `scale` or
+`uniform_scale`. Constructors taking raw angles, offsets or scale factors
+return `None` on non-finite input. `rotation` takes a validated `UnitQuat`
+and returns the transform directly.
+
 ## Compute a triangle normal
 
 The edge order determines which way the normal points. Parallel or zero-length

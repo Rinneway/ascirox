@@ -5,6 +5,7 @@
 
 mod geometry;
 mod mat4;
+mod quaternion;
 mod space;
 mod transform;
 mod vec3;
@@ -12,6 +13,7 @@ mod vec4;
 
 pub use geometry::{Direction, Normal, Point};
 pub use mat4::Mat4;
+pub use quaternion::UnitQuat;
 pub use space::{CartesianSpace, ClipSpace, LocalSpace, ViewSpace, WorldSpace};
 pub use transform::{Projection, Transform};
 pub use vec3::Vec3;

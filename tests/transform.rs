@@ -1,16 +1,12 @@
+use std::f32::consts::FRAC_PI_2;
+
 use ascirox::math::{
     ClipPosition, ClipSpace, Direction, Direction3, LocalSpace, Mat4, Normal, Point, Point3,
-    Projection, Transform, Vec3, Vec4, ViewSpace, WorldSpace,
+    Projection, Transform, UnitQuat, Vec3, Vec4, ViewSpace, WorldSpace,
 };
 
 type Model = Transform<LocalSpace, WorldSpace>;
 type View = Transform<WorldSpace, ViewSpace>;
-
-fn translation(x: f32, y: f32, z: f32) -> Mat4 {
-    let mut columns = Mat4::IDENTITY.to_cols();
-    columns[3] = Vec4::new(x, y, z, 1.0);
-    Mat4::from_cols(columns)
-}
 
 #[test]
 fn space_labels_do_not_add_storage() {
@@ -21,7 +17,7 @@ fn space_labels_do_not_add_storage() {
 
 #[test]
 fn typed_translation_only_moves_points() {
-    let model = Model::try_from_affine(translation(5.0, 0.0, 0.0)).unwrap();
+    let model = Model::translation(Direction::new(5.0, 0.0, 0.0)).unwrap();
     let p: Point<WorldSpace> = model * Point3::new(2.0, 1.0, 0.0);
     let d: Direction<WorldSpace> = model * Direction3::new(2.0, 1.0, 0.0);
     assert_eq!(p, Point::new(7.0, 1.0, 0.0));
@@ -35,31 +31,90 @@ fn typed_translation_only_moves_points() {
 
 #[test]
 fn trs_scales_then_rotates_then_translates() {
-    let mut columns = Mat4::IDENTITY.to_cols();
-    columns[0].x = 2.0;
-    columns[1].y = 3.0;
-    let scale = Mat4::from_cols(columns);
-    // A positive quarter turn about Z maps +X to +Y.
-    let rotation = Mat4::from_cols([
-        Vec4::new(0.0, 1.0, 0.0, 0.0),
-        Vec4::new(-1.0, 0.0, 0.0, 0.0),
-        Vec4::new(0.0, 0.0, 1.0, 0.0),
-        Vec4::new(0.0, 0.0, 0.0, 1.0),
-    ]);
-    let t = translation(5.0, 0.0, 1.0);
-    let model = Model::try_from_affine(t * rotation * scale).unwrap();
+    let model = Model::from_trs(
+        Direction::new(5.0, 0.0, 1.0),
+        UnitQuat::rotation_z(FRAC_PI_2).unwrap(),
+        Vec3::new(2.0, 3.0, 1.0),
+    )
+    .unwrap();
     let local = Point3::new(2.0, 1.0, 0.0);
     let world = model * local;
-    assert_eq!(world, Point::new(2.0, 4.0, 1.0));
-    assert_ne!(model.to_mat4(), scale * rotation * t);
+    // (2,1,0) -> (4,3,0) -> (-3,4,0) -> (2,4,1).
+    assert!((world.to_vec3() - Vec3::new(2.0, 4.0, 1.0)).length() < 1e-6);
     let back: Transform<WorldSpace, LocalSpace> = model.try_inverse().unwrap();
     assert!(((back * world) - local).to_vec3().length() < 1e-6);
 }
 
 #[test]
+fn direct_trs_matches_typed_matrix_composition_and_a_reference_point() {
+    let offset = Direction::<WorldSpace>::new(5.0, -2.0, 7.0);
+    let [x, y, z] = [30.0_f32, -45.0, 60.0].map(f32::to_radians);
+    let q = UnitQuat::from_euler(x, y, z).unwrap();
+    let factors = Vec3::new(2.0, 3.0, 0.5);
+    let model = Model::from_trs(offset, q, factors).unwrap();
+    let t = Transform::<WorldSpace, WorldSpace>::translation(offset).unwrap();
+    let r = Model::rotation(q);
+    let s = Transform::<LocalSpace, LocalSpace>::scale(factors).unwrap();
+    assert_eq!(model, t * r * s);
+    let point = model * Point3::new(2.0, -1.0, 3.0);
+    let expected = Vec3::new(9.384_783, -1.101_484_9, 9.686_326);
+    assert!((point.to_vec3() - expected).length() < 2e-6);
+    let direction = Direction3::new(2.0, -1.0, 3.0);
+    assert_eq!(model * direction, r * s * direction);
+    let inverse = model.try_inverse().unwrap();
+    assert!(((inverse * point).to_vec3() - direction.to_vec3()).length() < 3e-6);
+}
+
+#[test]
+fn signed_scale_reflects_and_zero_scale_collapses_an_axis() {
+    let point = Point3::new(1.0, 2.0, 3.0);
+    let reflected = Model::scale(Vec3::new(-2.0, 1.0, 0.5)).unwrap();
+    assert_eq!(reflected.to_mat4().determinant(), -1.0);
+    assert_eq!(reflected * point, Point::new(-2.0, 2.0, 1.5));
+    let collapsed = Model::scale(Vec3::new(0.0, 2.0, 1.0)).unwrap();
+    assert_eq!(collapsed * point, Point::new(0.0, 4.0, 3.0));
+    assert!(collapsed.try_inverse().is_none());
+    assert_eq!(
+        Model::uniform_scale(2.0).unwrap() * point,
+        Point::new(2.0, 4.0, 6.0)
+    );
+    assert!(Model::uniform_scale(0.0).unwrap().try_inverse().is_none());
+}
+
+#[test]
+fn all_constructors_agree_on_identity() {
+    let origin = Direction::new(0.0, 0.0, 0.0);
+    let q = UnitQuat::IDENTITY;
+    for transform in [
+        Model::translation(origin).unwrap(),
+        Model::rotation(q),
+        Model::scale(Vec3::ONE).unwrap(),
+        Model::uniform_scale(1.0).unwrap(),
+        Model::from_trs(origin, q, Vec3::ONE).unwrap(),
+    ] {
+        assert_eq!(transform.to_mat4(), Mat4::IDENTITY);
+    }
+}
+
+#[test]
+fn invalid_offsets_and_scales_are_rejected() {
+    for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        let offset = Direction::new(0.0, bad, 0.0);
+        let scale = Vec3::new(1.0, 2.0, bad);
+        assert!(Model::translation(offset).is_none());
+        assert!(Model::scale(scale).is_none());
+        assert!(Model::uniform_scale(bad).is_none());
+        assert!(Model::from_trs(offset, UnitQuat::IDENTITY, Vec3::ONE).is_none());
+        assert!(
+            Model::from_trs(Direction::new(1.0, 2.0, 0.0), UnitQuat::IDENTITY, scale).is_none()
+        );
+    }
+}
+
+#[test]
 fn model_view_projection_keeps_w_until_clipping() {
-    let model = Model::try_from_affine(translation(5.0, 0.0, 0.0)).unwrap();
-    let view = View::try_from_affine(translation(-5.0, 0.0, -2.0)).unwrap();
+    let model = Model::translation(Direction::new(5.0, 0.0, 0.0)).unwrap();
+    let view = View::translation(Direction::new(-5.0, 0.0, -2.0)).unwrap();
     // Test projection with near = 1 and far = 2, using w = -z.
     let projection = Projection::try_from_mat4(Mat4::from_cols([
         Vec4::new(1.0, 0.0, 0.0, 0.0),
