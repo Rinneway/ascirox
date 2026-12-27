@@ -2,6 +2,9 @@ use std::ops::{Add, Div, Mul, Neg, Sub};
 
 /// A three-dimensional vector with single-precision components.
 ///
+/// Lengths, normalization, and dot and cross products use `f64` intermediates.
+/// The final result must still fit in `f32`.
+///
 /// Equality compares each component exactly. Use a tolerance when comparing
 /// the results of floating-point calculations.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -31,46 +34,66 @@ impl Vec3 {
         Self { x, y, z }
     }
 
-    /// Returns the Euclidean length without squaring large components directly.
+    fn to_f64_array(self) -> [f64; 3] {
+        [self.x, self.y, self.z].map(f64::from)
+    }
+
+    fn length_squared_f64(self) -> f64 {
+        // Every finite f32 component can be squared without overflowing or
+        // underflowing in f64.
+        let [x, y, z] = self.to_f64_array();
+        x * x + y * y + z * z
+    }
+
+    /// Returns the Euclidean length.
     pub fn length(self) -> f32 {
-        self.x.hypot(self.y).hypot(self.z)
+        self.length_squared_f64().sqrt() as f32
     }
 
     /// Returns the squared length. The square can overflow or underflow
     /// even when the length itself is representable.
     pub fn length_squared(self) -> f32 {
-        self.dot(self)
+        self.length_squared_f64() as f32
     }
 
     /// Returns the scalar product of the two vectors.
     pub fn dot(self, other: Self) -> f32 {
-        self.x * other.x + self.y * other.y + self.z * other.z
+        let [ax, ay, az] = self.to_f64_array();
+        let [bx, by, bz] = other.to_f64_array();
+        let (x, y, z) = (ax * bx, ay * by, az * bz);
+
+        // Add the smallest term last so it survives cancellation of the other two.
+        let sum = if x.abs() <= y.abs() && x.abs() <= z.abs() {
+            (y + z) + x
+        } else if y.abs() <= z.abs() {
+            (x + z) + y
+        } else {
+            (x + y) + z
+        };
+        sum as f32
     }
 
     /// Returns the right-handed cross product. For example, X cross Y is Z.
     pub fn cross(self, other: Self) -> Self {
+        let [ax, ay, az] = self.to_f64_array();
+        let [bx, by, bz] = other.to_f64_array();
         Self::new(
-            self.y * other.z - self.z * other.y,
-            self.z * other.x - self.x * other.z,
-            self.x * other.y - self.y * other.x,
+            (ay * bz - az * by) as f32,
+            (az * bx - ax * bz) as f32,
+            (ax * by - ay * bx) as f32,
         )
     }
 
     /// Returns a unit vector in the same direction, or `None` if the vector
     /// is zero or any component is infinite or NaN.
     pub fn try_normalize(self) -> Option<Self> {
-        if !self.x.is_finite() || !self.y.is_finite() || !self.z.is_finite() {
+        let length = self.length_squared_f64().sqrt();
+        if length == 0.0 || !length.is_finite() {
             return None;
         }
 
-        let scale = self.x.abs().max(self.y.abs()).max(self.z.abs());
-        if scale == 0.0 {
-            return None;
-        }
-
-        // Scaling puts the squared length in [1, 3], even for extreme inputs.
-        let scaled = self / scale;
-        Some(scaled / scaled.length_squared().sqrt())
+        let [x, y, z] = self.to_f64_array().map(|v| (v / length) as f32);
+        Some(Self::new(x, y, z))
     }
 }
 

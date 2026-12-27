@@ -50,12 +50,44 @@ fn length_handles_values_whose_squares_do_not_fit_in_f32() {
 }
 
 #[test]
+fn length_rounds_subnormal_components_only_once() {
+    let step = f32::from_bits(1);
+    // The exact length is sqrt(3) steps, closer to two steps than one.
+    assert_eq!((Vec3::ONE * step).length(), 2.0 * step);
+}
+
+#[test]
 fn dot_product_accounts_for_direction_and_magnitude() {
     let a = Vec3::new(1.0, -2.0, 3.0);
     let b = Vec3::new(4.0, 5.0, -6.0);
     assert_eq!(a.dot(b), -24.0);
     assert_eq!(a.dot(b), b.dot(a));
     assert_eq!(Vec3::X.dot(Vec3::Y), 0.0);
+}
+
+#[test]
+fn dot_product_preserves_the_difference_between_nearby_products() {
+    let a = Vec3::new(4097.0, 4096.0, 0.0);
+    let b = Vec3::new(4097.0, -4098.0, 0.0);
+    // 4097^2 - 4096 * 4098 = 1.
+    assert_eq!(a.dot(b), 1.0);
+}
+
+#[test]
+fn dot_product_keeps_a_small_term_when_large_terms_cancel() {
+    for v in [
+        Vec3::new(1.0, 1e20, -1e20),
+        Vec3::new(1e20, 1.0, -1e20),
+        Vec3::new(1e20, -1e20, 1.0),
+    ] {
+        assert_eq!(Vec3::ONE.dot(v), 1.0);
+    }
+}
+
+#[test]
+fn dot_product_can_cancel_terms_larger_than_f32_max() {
+    let a = Vec3::new(f32::MAX, f32::MAX, 1.0);
+    assert_eq!(a.dot(Vec3::new(2.0, -2.0, 1.0)), 1.0);
 }
 
 #[test]
@@ -71,6 +103,21 @@ fn cross_product_is_right_handed_and_perpendicular_to_both_inputs() {
     assert_eq!(normal.dot(a), 0.0);
     assert_eq!(normal.dot(b), 0.0);
     assert_eq!(a.cross(a * 2.0), Vec3::ZERO);
+}
+
+#[test]
+fn a_thin_triangle_still_has_a_normal() {
+    let a = Vec3::new(4097.0, 4096.0, 0.0);
+    let b = Vec3::new(4098.0, 4097.0, 0.0);
+    assert_eq!(a.cross(b), Vec3::Z);
+    assert_eq!(a.cross(b).try_normalize(), Some(Vec3::Z));
+    assert_eq!(b.cross(a).try_normalize(), Some(-Vec3::Z));
+}
+
+#[test]
+fn large_parallel_vectors_have_a_zero_cross_product() {
+    let v = Vec3::ONE * f32::MAX;
+    assert_eq!(v.cross(v), Vec3::ZERO);
 }
 
 #[test]
