@@ -136,6 +136,42 @@ Keep each `ClipPosition` intact for clipping. With perspective, `w = -z_view`,
 the X and Y bounds are `[-w, w]`, and the depth bounds are `[0, w]`.
 Points on or behind the eye plane retain their zero or negative `w`.
 
+## Build an indexed mesh
+
+`Mesh` owns local positions and triangles in separate buffers. Each
+`Triangle` stores three distinct `u32` indices. The front face is the side
+from which the corners appear counterclockwise. Use `reversed()` to flip it.
+
+```rust
+use ascirox::math::Point3;
+use ascirox::mesh::{Mesh, MeshError, Triangle};
+
+fn main() -> Result<(), MeshError> {
+    let positions = vec![
+        Point3::new(-1.0, -1.0, 0.0),
+        Point3::new(1.0, -1.0, 0.0),
+        Point3::new(1.0, 1.0, 0.0),
+        Point3::new(-1.0, 1.0, 0.0),
+    ];
+    let triangles = vec![Triangle::new([0, 1, 2])?, Triangle::new([0, 2, 3])?];
+    let mesh = Mesh::new(positions, triangles)?;
+
+    let points = mesh.positions();
+    assert_eq!(points.len(), 4);
+    assert_eq!(mesh.triangles().len(), 2);
+    assert_eq!(mesh.triangle_positions(1), Some([points[0], points[2], points[3]]));
+    Ok(())
+}
+```
+
+`Mesh::new` takes ownership of the vectors without copying their contents.
+It rejects non-finite positions, indices outside the position buffer and
+triangles with zero area. Empty meshes and unused finite positions are valid.
+
+Borrow the buffers with `positions()` and `triangles()`. To project the mesh,
+transform each position once and use the same indices to read the projected
+corners. The two triangles above share positions 0 and 2.
+
 ## Compute a triangle normal
 
 The edge order determines which way the normal points. Parallel or zero-length
