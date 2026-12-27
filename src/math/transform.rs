@@ -1,0 +1,129 @@
+use std::marker::PhantomData;
+use std::ops::Mul;
+
+use super::{CartesianSpace, ClipPosition, ClipSpace, Direction, Mat4, Point, Vec4, ViewSpace};
+
+/// A matrix whose input and output coordinate systems are checked at compile time.
+///
+/// In `b * a`, the destination of `a` must match the source of `b`.
+///
+/// ```compile_fail
+/// use ascirox::math::{LocalSpace, Transform, ViewSpace, WorldSpace};
+/// fn wrong_order(model: Transform<LocalSpace, WorldSpace>, view: Transform<WorldSpace, ViewSpace>) {
+///     let _ = model * view;
+/// }
+/// ```
+///
+/// Applying the model matrix a second time would treat a world point as local.
+///
+/// ```compile_fail
+/// use ascirox::math::{LocalSpace, Point3, Transform, WorldSpace};
+/// fn twice(model: Transform<LocalSpace, WorldSpace>, point: Point3) {
+///     let _ = model * (model * point);
+/// }
+/// ```
+///
+/// A normal requires the inverse transpose of the linear part.
+///
+/// ```compile_fail
+/// use ascirox::math::{LocalSpace, Normal3, Transform, WorldSpace};
+/// fn wrong_normal(model: Transform<LocalSpace, WorldSpace>, normal: Normal3) {
+///     let _ = model * normal;
+/// }
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Transform<From: CartesianSpace, To> {
+    matrix: Mat4,
+    spaces: PhantomData<fn(From) -> To>,
+}
+
+impl<From: CartesianSpace, To> Transform<From, To> {
+    const fn new(matrix: Mat4) -> Self {
+        Self {
+            matrix,
+            spaces: PhantomData,
+        }
+    }
+
+    /// Extracts the raw matrix, discarding the space tags.
+    pub const fn to_mat4(self) -> Mat4 {
+        self.matrix
+    }
+}
+
+impl<S: CartesianSpace> Transform<S, S> {
+    /// Preserves both the coordinates and their space.
+    pub const IDENTITY: Self = Self::new(Mat4::IDENTITY);
+}
+
+impl<From: CartesianSpace, To: CartesianSpace> Transform<From, To> {
+    /// Accepts finite affine matrices with last row exactly `[0, 0, 0, 1]`.
+    /// The caller identifies the source and destination coordinate systems.
+    pub fn try_from_affine(matrix: Mat4) -> Option<Self> {
+        let last_row = matrix.to_cols().map(|column| column.w);
+        (matrix.is_finite() && last_row == [0.0, 0.0, 0.0, 1.0]).then_some(Self::new(matrix))
+    }
+
+    /// Inverts the matrix and swaps the source and destination spaces.
+    pub fn try_inverse(self) -> Option<Transform<To, From>> {
+        Transform::try_from_affine(self.matrix.try_inverse()?)
+    }
+}
+
+impl<From: CartesianSpace, To: CartesianSpace> Mul<Point<From>> for Transform<From, To> {
+    type Output = Point<To>;
+
+    fn mul(self, point: Point<From>) -> Self::Output {
+        let p = self.matrix * Vec4::point(point);
+        Point::new(p.x, p.y, p.z)
+    }
+}
+
+impl<From: CartesianSpace, To: CartesianSpace> Mul<Direction<From>> for Transform<From, To> {
+    type Output = Direction<To>;
+
+    fn mul(self, direction: Direction<From>) -> Self::Output {
+        let d = self.matrix * Vec4::direction(direction);
+        Direction::new(d.x, d.y, d.z)
+    }
+}
+
+impl<A: CartesianSpace, B: CartesianSpace, C> Mul<Transform<A, B>> for Transform<B, C> {
+    type Output = Transform<A, C>;
+
+    fn mul(self, rhs: Transform<A, B>) -> Self::Output {
+        Transform::new(self.matrix * rhs.matrix)
+    }
+}
+
+/// A projection takes view-space points into clip space.
+///
+/// ```compile_fail
+/// use ascirox::math::{Point, Projection, WorldSpace};
+/// fn skip_view(projection: Projection, point: Point<WorldSpace>) {
+///     let _ = projection * point;
+/// }
+/// ```
+///
+/// ```compile_fail
+/// use ascirox::math::{Direction, Projection, ViewSpace};
+/// fn project_direction(projection: Projection, direction: Direction<ViewSpace>) {
+///     let _ = projection * direction;
+/// }
+/// ```
+pub type Projection = Transform<ViewSpace, ClipSpace>;
+
+impl Projection {
+    /// Tags a finite view-to-clip matrix. Camera parameters are the caller's responsibility.
+    pub fn try_from_mat4(matrix: Mat4) -> Option<Self> {
+        matrix.is_finite().then_some(Self::new(matrix))
+    }
+}
+
+impl<From: CartesianSpace> Mul<Point<From>> for Transform<From, ClipSpace> {
+    type Output = ClipPosition;
+
+    fn mul(self, point: Point<From>) -> ClipPosition {
+        ClipPosition::new(self.matrix * Vec4::point(point))
+    }
+}

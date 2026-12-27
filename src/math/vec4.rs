@@ -1,6 +1,6 @@
 use std::ops::{Add, Mul, Sub};
 
-use super::{Direction3, Point3};
+use super::{CartesianSpace, Direction, Point};
 
 /// Four raw components. Arithmetic acts on all four, including `w`.
 /// Equality compares components, so proportional vectors can compare unequal.
@@ -28,7 +28,7 @@ impl Vec4 {
     /// use ascirox::math::{Direction3, Vec4};
     /// let _ = Vec4::point(Direction3::new(1.0, 0.0, 0.0));
     /// ```
-    pub const fn point(point: Point3) -> Self {
+    pub const fn point<S: CartesianSpace>(point: Point<S>) -> Self {
         let p = point.to_vec3();
         Self::new(p.x, p.y, p.z, 1.0)
     }
@@ -39,7 +39,7 @@ impl Vec4 {
     /// use ascirox::math::{Point3, Vec4};
     /// let _ = Vec4::direction(Point3::new(1.0, 0.0, 0.0));
     /// ```
-    pub const fn direction(direction: Direction3) -> Self {
+    pub const fn direction<S: CartesianSpace>(direction: Direction<S>) -> Self {
         let d = direction.to_vec3();
         Self::new(d.x, d.y, d.z, 0.0)
     }
