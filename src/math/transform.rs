@@ -1,7 +1,10 @@
 use std::marker::PhantomData;
 use std::ops::Mul;
 
-use super::{CartesianSpace, ClipPosition, ClipSpace, Direction, Mat4, Point, Vec4, ViewSpace};
+use super::{
+    CartesianSpace, ClipPosition, ClipSpace, Direction, Mat4, Point, UnitQuat, Vec3, Vec4,
+    ViewSpace,
+};
 
 /// A matrix whose input and output coordinate systems are checked at compile time.
 ///
@@ -57,6 +60,49 @@ impl<S: CartesianSpace> Transform<S, S> {
 }
 
 impl<From: CartesianSpace, To: CartesianSpace> Transform<From, To> {
+    /// Translates by a finite displacement in the destination space.
+    ///
+    /// ```compile_fail
+    /// use ascirox::math::{Direction3, LocalSpace, Transform, WorldSpace};
+    /// let local = Direction3::new(1.0, 0.0, 0.0);
+    /// let _ = Transform::<LocalSpace, WorldSpace>::translation(local);
+    /// ```
+    pub fn translation(offset: Direction<To>) -> Option<Self> {
+        Self::from_trs(offset, UnitQuat::IDENTITY, Vec3::ONE)
+    }
+
+    /// Scales along the source axes. Zero collapses an axis and a negative
+    /// factor reflects it. Returns `None` for non-finite factors.
+    pub fn scale(factors: Vec3) -> Option<Self> {
+        Self::from_trs(Direction::new(0.0, 0.0, 0.0), UnitQuat::IDENTITY, factors)
+    }
+
+    /// Applies a single finite scale factor to all three axes.
+    pub fn uniform_scale(factor: f32) -> Option<Self> {
+        Self::scale(Vec3::new(factor, factor, factor))
+    }
+
+    /// Rotates about the origin without translating or scaling.
+    pub fn rotation(orientation: UnitQuat) -> Self {
+        Self::new(orientation.to_mat4())
+    }
+
+    /// Builds `T * R * S`. Scales along the source axes, rotates about the
+    /// origin, then translates in destination coordinates. Returns `None`
+    /// for a non-finite offset or scale. Zero scale is valid but singular.
+    pub fn from_trs(offset: Direction<To>, orientation: UnitQuat, factors: Vec3) -> Option<Self> {
+        // Right-multiplying R by a diagonal scale scales each basis column.
+        // Left-multiplying by T replaces the fourth column with the new origin.
+        let [x, y, z, _] = orientation.to_mat4().to_cols();
+        let t = offset.to_vec3();
+        Self::try_from_affine(Mat4::from_cols([
+            x * factors.x,
+            y * factors.y,
+            z * factors.z,
+            Vec4::new(t.x, t.y, t.z, 1.0),
+        ]))
+    }
+
     /// Accepts finite affine matrices with last row exactly `[0, 0, 0, 1]`.
     /// The caller identifies the source and destination coordinate systems.
     pub fn try_from_affine(matrix: Mat4) -> Option<Self> {
