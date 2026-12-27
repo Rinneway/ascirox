@@ -78,7 +78,7 @@ impl Mat4 {
         inverse.is_finite().then_some(inverse)
     }
 
-    pub(super) fn is_finite(&self) -> bool {
+    pub(crate) fn is_finite(&self) -> bool {
         self.columns
             .iter()
             .all(|v| v.x.is_finite() && v.y.is_finite() && v.z.is_finite() && v.w.is_finite())

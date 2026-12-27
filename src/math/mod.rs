@@ -10,6 +10,7 @@ mod space;
 mod transform;
 mod vec3;
 mod vec4;
+pub(crate) mod wide;
 
 pub use geometry::{Direction, Normal, Point};
 pub use mat4::Mat4;

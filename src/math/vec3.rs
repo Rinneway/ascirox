@@ -1,5 +1,7 @@
 use std::ops::{Add, Div, Mul, Neg, Sub};
 
+use super::wide;
+
 /// A three-dimensional vector with single-precision components.
 ///
 /// Lengths, normalization, and dot and cross products use `f64` intermediates.
@@ -34,23 +36,27 @@ impl Vec3 {
         Self { x, y, z }
     }
 
-    fn to_f64_array(self) -> [f64; 3] {
+    pub(crate) fn to_f64_array(self) -> [f64; 3] {
         [self.x, self.y, self.z].map(f64::from)
     }
 
-    fn length_squared_f64([x, y, z]: [f64; 3]) -> f64 {
-        x * x + y * y + z * z
+    pub(crate) fn from_f64_array([x, y, z]: [f64; 3]) -> Self {
+        Self::new(x as f32, y as f32, z as f32)
+    }
+
+    pub(crate) fn is_finite(self) -> bool {
+        self.x.is_finite() && self.y.is_finite() && self.z.is_finite()
     }
 
     /// Returns the Euclidean length.
     pub fn length(self) -> f32 {
-        Self::length_squared_f64(self.to_f64_array()).sqrt() as f32
+        wide::length_squared(self.to_f64_array()).sqrt() as f32
     }
 
     /// Returns the squared length. The square can overflow or underflow
     /// even when the length itself is representable.
     pub fn length_squared(self) -> f32 {
-        Self::length_squared_f64(self.to_f64_array()) as f32
+        wide::length_squared(self.to_f64_array()) as f32
     }
 
     /// Returns the scalar product of the two vectors.
@@ -70,37 +76,21 @@ impl Vec3 {
         sum as f32
     }
 
-    fn cross_f64(self, other: Self) -> [f64; 3] {
-        let [ax, ay, az] = self.to_f64_array();
-        let [bx, by, bz] = other.to_f64_array();
-        [ay * bz - az * by, az * bx - ax * bz, ax * by - ay * bx]
-    }
-
     /// Returns the right-handed cross product. For example, X cross Y is Z.
     pub fn cross(self, other: Self) -> Self {
-        let [x, y, z] = self.cross_f64(other);
-        Self::new(x as f32, y as f32, z as f32)
+        Self::from_f64_array(wide::cross(self.to_f64_array(), other.to_f64_array()))
     }
 
     pub(super) fn try_unit_cross(self, other: Self) -> Option<Self> {
         // The cross product can exceed the f32 range even when its unit vector fits.
-        Self::normalize_f64(self.cross_f64(other))
+        wide::try_normalize(wide::cross(self.to_f64_array(), other.to_f64_array()))
+            .map(Self::from_f64_array)
     }
 
     /// Returns a unit vector in the same direction, or `None` if the vector
     /// is zero or any component is infinite or NaN.
     pub fn try_normalize(self) -> Option<Self> {
-        Self::normalize_f64(self.to_f64_array())
-    }
-
-    fn normalize_f64(components: [f64; 3]) -> Option<Self> {
-        let length = Self::length_squared_f64(components).sqrt();
-        if length == 0.0 || !length.is_finite() {
-            return None;
-        }
-
-        let [x, y, z] = components.map(|v| (v / length) as f32);
-        Some(Self::new(x, y, z))
+        wide::try_normalize(self.to_f64_array()).map(Self::from_f64_array)
     }
 }
 
