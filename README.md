@@ -97,6 +97,45 @@ For a single operation, use `translation`, `rotation`, `scale` or
 return `None` on non-finite input. `rotation` takes a validated `UnitQuat`
 and returns the transform directly.
 
+## Project a world point
+
+`Camera<P>` combines a world-to-view transform with a projection model.
+`Perspective::new` takes a vertical field of view in radians, the physical
+width-to-height ratio, and positive near and far distances in that order.
+The near distance must be smaller than the far distance.
+
+```rust
+use ascirox::camera::{Camera, CameraError, Perspective};
+use ascirox::math::{Direction, Point, UnitQuat};
+use std::f32::consts::FRAC_PI_2;
+
+fn main() -> Result<(), CameraError> {
+    let lens = Perspective::new(FRAC_PI_2, 1.0, 1.0, 11.0)?;
+    let eye = Point::new(0.0, 0.0, 5.0);
+    let target = Point::new(0.0, 0.0, 0.0);
+    let up = Direction::new(0.0, 1.0, 0.0);
+    let camera = Camera::look_at(eye, target, up, lens)?;
+
+    let clip = camera.project(Point::new(1.0, 0.0, 0.0)).to_vec4();
+    assert!((clip.x - 1.0).abs() < 1e-6);
+    assert!((clip.z - 4.4).abs() < 1e-6);
+    assert_eq!(clip.w, 5.0);
+
+    let pose = Camera::from_pose(eye, UnitQuat::IDENTITY, lens)?;
+    assert_eq!(camera.view(), pose.view());
+    Ok(())
+}
+```
+
+The orientation in `from_pose` rotates the camera axes into world space.
+`look_at` uses the up direction to resolve roll. Both constructors return
+a `CameraError` if the view or the combined transform cannot be built.
+
+For a mesh, compute `camera.view_projection() * model` once per object.
+Keep each `ClipPosition` intact for clipping. With perspective, `w = -z_view`,
+the X and Y bounds are `[-w, w]`, and the depth bounds are `[0, w]`.
+Points on or behind the eye plane retain their zero or negative `w`.
+
 ## Compute a triangle normal
 
 The edge order determines which way the normal points. Parallel or zero-length
