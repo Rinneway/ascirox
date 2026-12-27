@@ -25,6 +25,47 @@ assert_eq!(Vec4::direction(offset), Vec4::new(5.0, 0.0, 0.0, 0.0));
 `Vec4::new` accepts arbitrary components. Use `ClipPosition` to identify
 projected vertices and retain their original `w` until clipping is complete.
 
+## Matrices and coordinate spaces
+
+`Mat4::from_cols` takes four `Vec4` columns from left to right. Matrices
+multiply column vectors. In `translation * rotation * scale * point`, scale
+acts first, then rotation, then translation. Positive X points right, positive
+Y points up, and the camera looks along negative Z in a right-handed frame.
+
+`Point3`, `Direction3` and `Normal3` are aliases for local-space geometry.
+`Transform<From, To>` checks the order of coordinate spaces at compile time.
+The caller supplies the space labels when importing a raw matrix.
+
+```rust
+use ascirox::math::{LocalSpace, Mat4, Point, Point3, Transform, Vec4, WorldSpace};
+
+let mut columns = Mat4::IDENTITY.to_cols();
+columns[3] = Vec4::new(5.0, 0.0, 0.0, 1.0);
+let model = Transform::<LocalSpace, WorldSpace>::try_from_affine(
+    Mat4::from_cols(columns),
+).unwrap();
+
+let local = Point3::new(2.0, 1.0, 0.0);
+let world: Point<WorldSpace> = model * local;
+assert_eq!(world, Point::new(7.0, 1.0, 0.0));
+assert_eq!(model.try_inverse().unwrap() * world, local);
+```
+
+| Mapping | Input | Output |
+| --- | --- | --- |
+| Model | `LocalSpace` | `WorldSpace` |
+| View | `WorldSpace` | `ViewSpace` |
+| Projection | `ViewSpace` | `ClipSpace` |
+
+Compose them as `projection * view * model`. The result maps a local point
+to a `ClipPosition` without dividing by `w`. An affine matrix must have a
+last row of `[0, 0, 0, 1]`. Projection matrices may change `w`.
+
+`Mat4::transpose` exchanges rows and columns. `Mat4::determinant` rounds to
+`f32`, so a tiny nonzero determinant can round to zero. Use `try_inverse`
+directly. It returns `None` for non-finite inputs, numerically singular
+matrices and inverses that overflow `f32`.
+
 ## Compute a triangle normal
 
 The edge order determines which way the normal points. Parallel or zero-length

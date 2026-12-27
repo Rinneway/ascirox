@@ -1,6 +1,7 @@
+use std::marker::PhantomData;
 use std::ops::{Add, Mul, Sub};
 
-use super::Vec3;
+use super::{CartesianSpace, Vec3};
 
 /// A Cartesian position. Subtract two points to get a displacement.
 ///
@@ -12,13 +13,22 @@ use super::Vec3;
 /// let b = Point3::new(3.0, 0.0, 0.0);
 /// let _ = a + b;
 /// ```
+///
+/// Points must share a frame of reference before subtraction.
+///
+/// ```compile_fail
+/// use ascirox::math::{Point, Point3, WorldSpace};
+/// let local = Point3::new(1.0, 0.0, 0.0);
+/// let world = Point::<WorldSpace>::new(1.0, 0.0, 0.0);
+/// let _ = world - local;
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Point3(Vec3);
+pub struct Point<S: CartesianSpace>(Vec3, PhantomData<S>);
 
-impl Point3 {
+impl<S: CartesianSpace> Point<S> {
     /// Creates a point at the given coordinates.
     pub const fn new(x: f32, y: f32, z: f32) -> Self {
-        Self(Vec3::new(x, y, z))
+        Self(Vec3::new(x, y, z), PhantomData)
     }
 
     /// Returns the coordinates relative to the origin.
@@ -27,38 +37,38 @@ impl Point3 {
     }
 }
 
-impl Sub for Point3 {
-    type Output = Direction3;
+impl<S: CartesianSpace> Sub for Point<S> {
+    type Output = Direction<S>;
 
-    fn sub(self, rhs: Self) -> Direction3 {
-        Direction3(self.0 - rhs.0)
+    fn sub(self, rhs: Self) -> Direction<S> {
+        Direction(self.0 - rhs.0, PhantomData)
     }
 }
 
-impl Add<Direction3> for Point3 {
+impl<S: CartesianSpace> Add<Direction<S>> for Point<S> {
     type Output = Self;
 
-    fn add(self, rhs: Direction3) -> Self {
-        Self(self.0 + rhs.0)
+    fn add(self, rhs: Direction<S>) -> Self {
+        Self(self.0 + rhs.0, PhantomData)
     }
 }
 
-impl Sub<Direction3> for Point3 {
+impl<S: CartesianSpace> Sub<Direction<S>> for Point<S> {
     type Output = Self;
 
-    fn sub(self, rhs: Direction3) -> Self {
-        Self(self.0 - rhs.0)
+    fn sub(self, rhs: Direction<S>) -> Self {
+        Self(self.0 - rhs.0, PhantomData)
     }
 }
 
 /// A displacement with arbitrary magnitude, including zero.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Direction3(Vec3);
+pub struct Direction<S: CartesianSpace>(Vec3, PhantomData<S>);
 
-impl Direction3 {
+impl<S: CartesianSpace> Direction<S> {
     /// Creates a displacement without normalizing it.
     pub const fn new(x: f32, y: f32, z: f32) -> Self {
-        Self(Vec3::new(x, y, z))
+        Self(Vec3::new(x, y, z), PhantomData)
     }
 
     /// Returns the displacement components.
@@ -67,27 +77,27 @@ impl Direction3 {
     }
 }
 
-impl Add for Direction3 {
+impl<S: CartesianSpace> Add for Direction<S> {
     type Output = Self;
 
     fn add(self, rhs: Self) -> Self {
-        Self(self.0 + rhs.0)
+        Self(self.0 + rhs.0, PhantomData)
     }
 }
 
-impl Sub for Direction3 {
+impl<S: CartesianSpace> Sub for Direction<S> {
     type Output = Self;
 
     fn sub(self, rhs: Self) -> Self {
-        Self(self.0 - rhs.0)
+        Self(self.0 - rhs.0, PhantomData)
     }
 }
 
-impl Mul<f32> for Direction3 {
+impl<S: CartesianSpace> Mul<f32> for Direction<S> {
     type Output = Self;
 
     fn mul(self, rhs: f32) -> Self {
-        Self(self.0 * rhs)
+        Self(self.0 * rhs, PhantomData)
     }
 }
 
@@ -102,13 +112,14 @@ impl Mul<f32> for Direction3 {
 /// }
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Normal3(Vec3);
+pub struct Normal<S: CartesianSpace>(Vec3, PhantomData<S>);
 
-impl Normal3 {
+impl<S: CartesianSpace> Normal<S> {
     /// Computes the right-handed unit normal of two edges with a common origin.
     /// Returns `None` for zero, parallel or non-finite edges.
-    pub fn try_from_edges(a: Direction3, b: Direction3) -> Option<Self> {
-        a.0.try_unit_cross(b.0).map(Self)
+    pub fn try_from_edges(a: Direction<S>, b: Direction<S>) -> Option<Self> {
+        a.0.try_unit_cross(b.0)
+            .map(|normal| Self(normal, PhantomData))
     }
 
     /// Returns the unit vector perpendicular to the surface.
