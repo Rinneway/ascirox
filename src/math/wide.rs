@@ -1,6 +1,22 @@
-//! Three-component operations that keep intermediate results in double precision.
+//! Shared operations that keep intermediate results in double precision.
 
 use super::Vec3;
+
+// Neumaier summation retains small contributions when large terms cancel.
+pub(super) fn sum(terms: impl IntoIterator<Item = f64>) -> f64 {
+    let mut total = 0.0_f64;
+    let mut correction = 0.0;
+    for term in terms {
+        let next = total + term;
+        correction += if total.abs() >= term.abs() {
+            (total - next) + term
+        } else {
+            (term - next) + total
+        };
+        total = next;
+    }
+    total + correction
+}
 
 pub(crate) fn length_squared([x, y, z]: [f64; 3]) -> f64 {
     x * x + y * y + z * z

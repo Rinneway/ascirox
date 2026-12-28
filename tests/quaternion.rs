@@ -111,6 +111,38 @@ fn inverse_undoes_rotation_and_matrix_stays_orthogonal() {
 }
 
 #[test]
+fn an_exact_quarter_turn_does_not_leak_into_the_original_axis() {
+    let q = UnitQuat::try_new(0.0, 1.0, 0.0, 1.0).unwrap();
+    let d = Direction3::new(1e20, 0.0, 0.0);
+    assert_eq!(q.rotate_direction(d), Direction3::new(0.0, 0.0, -1e20));
+}
+
+#[test]
+fn a_small_diagonal_survives_cancelling_quaternion_squares() {
+    let t = 2.0_f32.powi(-40);
+    let q = UnitQuat::try_new(t, 1.0, 0.0, 1.0).unwrap();
+    // The first diagonal is t^2 / (2 + t^2), rounded to f32.
+    assert_eq!(q.to_mat4().to_cols()[0].x, 0.5 * t * t);
+}
+
+#[test]
+fn rotate_direction_preserves_terms_too_small_for_a_stored_matrix() {
+    let tiny = 2.0_f32.powi(-100);
+    let q = UnitQuat::try_new(tiny, tiny, 0.0, 1.0).unwrap();
+    let d = Direction3::new(tiny.recip(), 0.0, 0.0);
+    assert_eq!(q.rotate_direction(d).to_vec3().y, 2.0 * tiny);
+}
+
+#[test]
+fn quaternion_multiplication_preserves_a_small_term_after_cancellation() {
+    let t = 2.0_f32.powi(-40);
+    let a = UnitQuat::try_new(0.0, 1.0, 1.0, t).unwrap();
+    let b = UnitQuat::try_new(t, 1.0, 1.0, 0.0).unwrap();
+    // The x numerator is t^2 + 1 - 1.
+    assert_eq!((a * b).to_array()[0], 0.5 * t * t);
+}
+
+#[test]
 fn repeated_composition_keeps_a_unit_quaternion() {
     let step = UnitQuat::from_euler(0.0007, 0.001, -0.002).unwrap();
     let mut orientation = UnitQuat::IDENTITY;

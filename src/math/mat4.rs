@@ -1,6 +1,6 @@
 use std::ops::Mul;
 
-use super::Vec4;
+use super::{Vec4, wide};
 
 /// A 4 by 4 matrix stored as four columns. Vectors multiply on the right.
 ///
@@ -90,20 +90,8 @@ fn components(v: Vec4) -> [f64; 4] {
 }
 
 fn dot(row: Vec4, column: Vec4) -> f32 {
-    // Neumaier summation retains small contributions when large terms cancel.
-    let mut sum = 0.0_f64;
-    let mut correction = 0.0;
-    for (a, b) in components(row).into_iter().zip(components(column)) {
-        let product = a * b;
-        let next = sum + product;
-        correction += if sum.abs() >= product.abs() {
-            (sum - next) + product
-        } else {
-            (product - next) + sum
-        };
-        sum = next;
-    }
-    (sum + correction) as f32
+    let pairs = components(row).into_iter().zip(components(column));
+    wide::sum(pairs.map(|(a, b)| a * b)) as f32
 }
 
 impl Mul<Vec4> for Mat4 {

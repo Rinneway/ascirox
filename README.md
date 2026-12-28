@@ -1,8 +1,12 @@
 # Ascirox
 
-Ascirox is a Rust library for 3D graphics in the terminal. Its geometry types
-use `f32` components and `f64` intermediates for operations such as dot products
-and surface normals. The library has no external dependencies.
+Ascirox is a Rust library for building a terminal 3D renderer. Version 0.1.0
+transforms indexed meshes from local coordinates to homogeneous clip space.
+Clipping, rasterization and terminal output are outside this release.
+
+The library has no external dependencies. It stores coordinates as `f32`
+and uses `f64` for intermediate calculations such as dot products and
+surface normals.
 
 ## Points and displacements
 
@@ -76,8 +80,10 @@ then Z, equivalent to `qz * qy * qx`. For an arbitrary axis, use
 direction when checking orientation.
 
 `Transform::from_trs` scales along the source axes, rotates about the origin
-and translates in the destination space. Negative factors reflect axes.
-A zero factor collapses an axis and makes the transform non-invertible.
+and translates in the destination space. It rounds the scaled rotation
+coefficients once. Multiplying separately stored matrices can produce
+slightly different results. Negative factors reflect axes. A zero factor
+collapses an axis and makes the transform non-invertible.
 
 ```rust
 use ascirox::math::{Direction, LocalSpace, Point3, Transform, UnitQuat, Vec3, WorldSpace};
@@ -198,4 +204,18 @@ cargo +stable fmt --all -- --check
 cargo +stable build --locked
 cargo +stable clippy --locked --all-targets -- -D warnings
 cargo +stable test --locked
+cargo +stable test --release --locked
+cargo +stable doc --no-deps --locked
 ```
+
+## License and attribution
+
+Ascirox uses the [zlib/libpng License with Acknowledgement](https://spdx.org/licenses/zlib-acknowledgement.html).
+Commercial and closed-source products may use Ascirox. Include this credit
+in the product documentation, for example in a credits file shipped with it.
+
+> Portions Copyright (c) 2026 Rinneway (Ascirox engine)
+
+Preserve the complete notice in source distributions, clearly identify
+modified versions and credit the original authorship accurately. See
+`LICENSE` for the full terms.
