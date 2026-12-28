@@ -109,6 +109,9 @@ and returns the transform directly.
 `Perspective::new` takes a vertical field of view in radians, the physical
 width-to-height ratio, and positive near and far distances in that order.
 The near distance must be smaller than the far distance.
+If the depth range is so large that the `f32` matrix would lose its far
+plane, construction returns `CameraError::UnrepresentableMatrix`. Move
+the near plane farther from the eye or reduce the far distance.
 
 ```rust
 use ascirox::camera::{Camera, CameraError, Perspective};

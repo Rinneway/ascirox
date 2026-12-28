@@ -21,6 +21,69 @@ fn near_and_far_map_to_zero_and_w() {
 }
 
 #[test]
+fn rounded_coefficients_keep_the_near_plane_inside() {
+    let projection = Perspective::new(FRAC_PI_2, 1.0, 0.1, 10.0)
+        .unwrap()
+        .projection();
+    let near = (projection * Point::new(0.0, 0.0, -0.1)).to_vec4();
+    assert!((0.0..=near.w * f32::EPSILON).contains(&near.z), "{near:?}");
+}
+
+#[test]
+fn rounded_coefficients_keep_the_far_plane_inside() {
+    let projection = Perspective::new(FRAC_PI_2, 1.0, 0.5, 20.0)
+        .unwrap()
+        .projection();
+    let far = (projection * Point::new(0.0, 0.0, -20.0)).to_vec4();
+    assert!(
+        (far.w - far.w * f32::EPSILON..=far.w).contains(&far.z),
+        "{far:?}"
+    );
+}
+
+#[test]
+fn a_finite_far_plane_cannot_silently_turn_into_an_infinite_one() {
+    // If the stored depth slope rounds to one, z = distance - offset
+    // stays below w for every distance, including those beyond far.
+    assert_eq!(
+        Perspective::new(1.0, 1.0, 1.0, 2.0_f32.powi(26)),
+        Err(CameraError::UnrepresentableMatrix)
+    );
+}
+
+#[test]
+fn adjacent_distances_use_the_available_depth_range() {
+    let near = 100.0_f32;
+    let far = near.next_up();
+    let projection = Perspective::new(1.0, 1.0, near, far).unwrap().projection();
+    let depth = |d: f32| (projection * Point::new(0.0, 0.0, -d)).to_vec4().z;
+    assert_eq!(depth(near), 0.0);
+    assert_eq!(depth(far), far.next_down());
+}
+
+#[test]
+fn depth_stays_ordered_without_clamping_outside_points() {
+    // For near = 7 and far = 12 the closest two slopes both overshoot
+    // the far plane after rounding the offset toward the visible side.
+    for unit in [
+        f32::from_bits(1),
+        2.0_f32.powi(-100),
+        1.0,
+        2.0_f32.powi(100),
+    ] {
+        let (near, far) = (7.0 * unit, 12.0 * unit);
+        let projection = Perspective::new(1.0, 1.0, near, far).unwrap().projection();
+        let depth = |d: f32| (projection * Point::new(0.0, 0.0, -d)).to_vec4().z;
+        assert!(depth(5.0 * unit) < 0.0);
+        assert!(depth(near) >= 0.0);
+        assert!(depth(near) < depth(9.0 * unit));
+        assert!(depth(9.0 * unit) < depth(far));
+        assert!(depth(far) <= far);
+        assert!(depth(18.0 * unit) > 18.0 * unit);
+    }
+}
+
+#[test]
 fn vertical_fov_and_aspect_determine_all_four_corners() {
     let distance = 3.0_f32.sqrt();
     for aspect in [0.5, 1.0, 2.0] {
