@@ -122,6 +122,39 @@ fn a_small_nonzero_pivot_survives_cancellation() {
 }
 
 #[test]
+fn backward_substitution_retains_translation_after_cancellation() {
+    let large = 2.0_f32.powi(80);
+    let matrix = Mat4::from_cols([
+        Vec4::new(1.0, large, 1.0, large),
+        Vec4::new(0.0, 1.0, 0.0, 1.0),
+        Vec4::new(0.0, 0.0, 1.0, 1.0),
+        Vec4::new(0.0, 0.0, 0.0, 1.0),
+    ])
+    .transpose();
+    let inverse = matrix.try_inverse().unwrap();
+    // The inverse translation along X is large + 1 - large.
+    assert_eq!(inverse.to_cols()[3].x, 1.0);
+    assert_eq!(matrix * inverse, Mat4::IDENTITY);
+    assert_eq!(inverse * matrix, Mat4::IDENTITY);
+}
+
+#[test]
+fn forward_substitution_keeps_the_residual_before_division() {
+    let tiny = 2.0_f32.powi(-80);
+    let matrix = Mat4::from_cols([
+        Vec4::new(1.0, 1.0, 1.0, 1.0),
+        Vec4::new(0.0, 1.0, 0.0, tiny),
+        Vec4::new(0.0, 0.0, 1.0, 1.0),
+        Vec4::new(0.0, 0.0, 0.0, tiny),
+    ]);
+    let inverse = matrix.try_inverse().unwrap();
+    // The last component solves tiny * x = -1 + tiny + 1.
+    assert_eq!(inverse.to_cols()[0].w, 1.0);
+    assert_eq!(matrix * inverse, Mat4::IDENTITY);
+    assert_eq!(inverse * matrix, Mat4::IDENTITY);
+}
+
+#[test]
 fn inversion_does_not_depend_on_the_rounded_determinant() {
     for factor in [1e-20_f32, 1e20] {
         let matrix = Mat4::from_cols(Mat4::IDENTITY.to_cols().map(|col| col * factor));

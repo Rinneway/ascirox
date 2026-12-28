@@ -1,4 +1,4 @@
-use std::ops::Mul;
+use std::ops::{Mul, Range};
 
 use super::{Vec4, wide};
 
@@ -167,17 +167,18 @@ impl Lu {
         let mut x = self.permutation.map(|i| f64::from(i == column));
         // Forward substitution in L, then backward substitution in U.
         for i in 0..4 {
-            for j in 0..i {
-                x[i] -= self.rows[i][j] * x[j];
-            }
+            x[i] = self.residual(i, &x, 0..i);
         }
         for i in (0..4).rev() {
-            for j in i + 1..4 {
-                x[i] -= self.rows[i][j] * x[j];
-            }
-            x[i] /= self.rows[i][i];
+            x[i] = self.residual(i, &x, i + 1..4) / self.rows[i][i];
         }
         let [x, y, z, w] = x.map(|v| v as f32);
         Vec4::new(x, y, z, w)
+    }
+
+    fn residual(&self, i: usize, x: &[f64; 4], solved: Range<usize>) -> f64 {
+        // Include the right-hand side in the compensated sum before dividing.
+        let terms = solved.map(|j| -self.rows[i][j] * x[j]);
+        wide::sum(std::iter::once(x[i]).chain(terms))
     }
 }
