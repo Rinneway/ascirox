@@ -90,17 +90,13 @@ impl<From: CartesianSpace, To: CartesianSpace> Transform<From, To> {
     /// Builds `T * R * S`. Scales along the source axes, rotates about the
     /// origin, then translates in destination coordinates. Returns `None`
     /// for a non-finite offset or scale. Zero scale is valid but singular.
+    /// Rotation and scaling share one final rounding to `f32` per entry.
     pub fn from_trs(offset: Direction<To>, orientation: UnitQuat, factors: Vec3) -> Option<Self> {
         // Right-multiplying R by a diagonal scale scales each basis column.
         // Left-multiplying by T replaces the fourth column with the new origin.
-        let [x, y, z, _] = orientation.to_mat4().to_cols();
+        let [x, y, z] = orientation.scaled_axes(factors);
         let t = offset.to_vec3();
-        Self::try_from_affine(Mat4::from_cols([
-            x * factors.x,
-            y * factors.y,
-            z * factors.z,
-            Vec4::new(t.x, t.y, t.z, 1.0),
-        ]))
+        Self::try_from_affine(Mat4::from_cols([x, y, z, Vec4::new(t.x, t.y, t.z, 1.0)]))
     }
 
     /// Accepts finite affine matrices with last row exactly `[0, 0, 0, 1]`.

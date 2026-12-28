@@ -1,6 +1,6 @@
 use std::ops::Mul;
 
-use super::{CartesianSpace, Direction, Mat4, Vec4};
+use super::{CartesianSpace, Direction, Mat4, Vec3, Vec4, wide};
 
 /// A right-handed rotation stored as a unit quaternion in `(x, y, z, w)` order.
 ///
@@ -55,14 +55,14 @@ impl UnitQuat {
         axis: Direction<S>,
         radians: f32,
     ) -> Option<Self> {
-        let axis = axis.to_vec3();
-        let [x, y, z] = [axis.x, axis.y, axis.z].map(f64::from);
-        let length = (x * x + y * y + z * z).sqrt();
+        let axis = axis.to_vec3().to_f64_array();
+        let length = wide::length_squared(axis).sqrt();
         if length == 0.0 || !length.is_finite() {
             return None;
         }
         let (sin, cos) = half_angle(radians)?;
         let factor = sin / length;
+        let [x, y, z] = axis;
         Some(Self::normalized([x * factor, y * factor, z * factor, cos]))
     }
 
@@ -116,35 +116,53 @@ impl UnitQuat {
 
     /// Returns a homogeneous rotation matrix with no translation.
     pub fn to_mat4(self) -> Mat4 {
-        let [x, y, z, w] = self.to_array().map(f64::from);
-        // Account for the final rounding of the stored components to f32.
-        let s = 2.0 / (x * x + y * y + z * z + w * w);
-        let columns = [
-            [
-                1.0 - s * (y * y + z * z),
-                s * (x * y + w * z),
-                s * (x * z - w * y),
-            ],
-            [
-                s * (x * y - w * z),
-                1.0 - s * (x * x + z * z),
-                s * (y * z + w * x),
-            ],
-            [
-                s * (x * z + w * y),
-                s * (y * z - w * x),
-                1.0 - s * (x * x + y * y),
-            ],
-        ];
-        let [a, b, c] = columns.map(|[x, y, z]| Vec4::new(x as f32, y as f32, z as f32, 0.0));
+        let [a, b, c] = self.scaled_axes(Vec3::ONE);
         Mat4::from_cols([a, b, c, Vec4::new(0.0, 0.0, 0.0, 1.0)])
     }
 
-    /// Rotates a displacement within its coordinate space. For a batch of
-    /// directions, compute [Self::to_mat4] once and reuse it.
+    fn rotation_columns(self) -> [[f64; 3]; 3] {
+        let [x, y, z, w] = self.to_array().map(f64::from);
+        let [xx, yy, zz, ww] = [x, y, z, w].map(|v| v * v);
+        // Sum the signed squares before dividing. Subtracting a rounded
+        // ratio from 1 loses small diagonal entries near a quarter turn.
+        let norm_squared = wide::sum([xx, yy, zz, ww]);
+        let columns = [
+            [
+                wide::sum([ww, xx, -yy, -zz]),
+                2.0 * (x * y + w * z),
+                2.0 * (x * z - w * y),
+            ],
+            [
+                2.0 * (x * y - w * z),
+                wide::sum([ww, -xx, yy, -zz]),
+                2.0 * (y * z + w * x),
+            ],
+            [
+                2.0 * (x * z + w * y),
+                2.0 * (y * z - w * x),
+                wide::sum([ww, -xx, -yy, zz]),
+            ],
+        ];
+        columns.map(|column| column.map(|value| value / norm_squared))
+    }
+
+    pub(super) fn scaled_axes(self, factors: Vec3) -> [Vec4; 3] {
+        let columns = self.rotation_columns();
+        let factors = factors.to_f64_array();
+        std::array::from_fn(|i| {
+            let [x, y, z] = columns[i].map(|v| (v * factors[i]) as f32);
+            Vec4::new(x, y, z, 0.0)
+        })
+    }
+
+    /// Rotates a displacement in its own space. The rotation coefficients
+    /// stay in double precision until the result is rounded to `f32`.
     pub fn rotate_direction<S: CartesianSpace>(self, direction: Direction<S>) -> Direction<S> {
-        let rotated = self.to_mat4() * Vec4::direction(direction);
-        Direction::new(rotated.x, rotated.y, rotated.z)
+        let [a, b, c] = self.rotation_columns();
+        let [x, y, z] = direction.to_vec3().to_f64_array();
+        let [rx, ry, rz] =
+            std::array::from_fn(|i| wide::sum([a[i] * x, b[i] * y, c[i] * z]) as f32);
+        Direction::new(rx, ry, rz)
     }
 
     // Callers supply finite, nonzero inputs or products of unit quaternions.
@@ -164,10 +182,10 @@ impl Mul for UnitQuat {
         let [bx, by, bz, bw] = rhs.to_array().map(f64::from);
         // Renormalize the Hamilton product to limit drift over repeated rotations.
         Self::normalized([
-            aw * bx + ax * bw + ay * bz - az * by,
-            aw * by - ax * bz + ay * bw + az * bx,
-            aw * bz + ax * by - ay * bx + az * bw,
-            aw * bw - ax * bx - ay * by - az * bz,
+            wide::sum([aw * bx, ax * bw, ay * bz, -az * by]),
+            wide::sum([aw * by, -ax * bz, ay * bw, az * bx]),
+            wide::sum([aw * bz, ax * by, -ay * bx, az * bw]),
+            wide::sum([aw * bw, -ax * bx, -ay * by, -az * bz]),
         ])
     }
 }

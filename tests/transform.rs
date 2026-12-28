@@ -8,6 +8,15 @@ use ascirox::math::{
 type Model = Transform<LocalSpace, WorldSpace>;
 type View = Transform<WorldSpace, ViewSpace>;
 
+fn assert_within_one_ulp(a: Vec4, b: Vec4) {
+    for (x, y) in [(a.x, b.x), (a.y, b.y), (a.z, b.z), (a.w, b.w)] {
+        assert!(
+            x == y || x == y.next_down() || x == y.next_up(),
+            "{x} vs {y}"
+        );
+    }
+}
+
 #[test]
 fn space_labels_do_not_add_storage() {
     assert_eq!(size_of::<Point<WorldSpace>>(), size_of::<Vec3>());
@@ -55,14 +64,33 @@ fn direct_trs_matches_typed_matrix_composition_and_a_reference_point() {
     let t = Transform::<WorldSpace, WorldSpace>::translation(offset).unwrap();
     let r = Model::rotation(q);
     let s = Transform::<LocalSpace, LocalSpace>::scale(factors).unwrap();
-    assert_eq!(model, t * r * s);
+    // Explicit composition rounds R before scaling. The direct path rounds once.
+    let direct = model.to_mat4().to_cols();
+    let composed = (t * r * s).to_mat4().to_cols();
+    for (a, b) in direct.into_iter().zip(composed) {
+        assert_within_one_ulp(a, b);
+    }
     let point = model * Point3::new(2.0, -1.0, 3.0);
     let expected = Vec3::new(9.384_783, -1.101_484_9, 9.686_326);
     assert!((point.to_vec3() - expected).length() < 2e-6);
     let direction = Direction3::new(2.0, -1.0, 3.0);
-    assert_eq!(model * direction, r * s * direction);
+    assert_within_one_ulp(
+        Vec4::direction(model * direction),
+        Vec4::direction(r * s * direction),
+    );
     let inverse = model.try_inverse().unwrap();
     assert!(((inverse * point).to_vec3() - direction.to_vec3()).length() < 3e-6);
+}
+
+#[test]
+fn direct_trs_scales_before_rounding_rotation_coefficients() {
+    let tiny = 2.0_f32.powi(-100);
+    let q = UnitQuat::try_new(tiny, tiny, 0.0, 1.0).unwrap();
+    let scale = Vec3::new(tiny.recip(), 1.0, 1.0);
+    let model = Model::from_trs(Direction::new(0.0, 0.0, 0.0), q, scale).unwrap();
+    // The rotation coefficient 2 * tiny^2 underflows f32 before scaling.
+    assert_eq!(q.to_mat4().to_cols()[0].y, 0.0);
+    assert_eq!(model.to_mat4().to_cols()[0].y, 2.0 * tiny);
 }
 
 #[test]
