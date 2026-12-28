@@ -25,3 +25,12 @@ jobs:
         run: cargo +stable clippy --locked --all-targets -- -D warnings
       - name: Test
         run: cargo +stable test --locked
+      - name: Test optimized build
+        run: cargo +stable test --release --locked
+      - name: Check public documentation
+        env:
+          RUSTDOCFLAGS: -D warnings -D missing_docs
+        run: cargo +stable doc --no-deps --locked
+      - name: Verify source package
+        if: runner.os == 'Linux'
+        run: cargo +stable package --locked
