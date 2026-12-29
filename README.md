@@ -164,6 +164,28 @@ let lens = Perspective::new(FRAC_PI_2, viewport.aspect_ratio(), 0.1, 100.0).unwr
 The projection accounts for cell proportions once. A change to the grid
 size or font metrics requires a new viewport and projection.
 
+## Read an ASCII frame
+
+The development branch defines `Glyph` and `Frame` for the upcoming renderer.
+A glyph holds one printable ASCII character, including space. A frame borrows
+the cells in row-major order. The first row starts at the top left.
+
+```rust
+use ascirox::renderer::{Frame, Glyph};
+
+fn rows_with_mark(frame: Frame<'_>, mark: Glyph) -> usize {
+    frame.rows().filter(|row| row.contains(&mark)).count()
+}
+
+let mark = Glyph::try_from('#').unwrap();
+assert_eq!(mark.as_byte(), b'#');
+assert!(Glyph::new(b'\n').is_err());
+```
+
+Use `frame.get(x, y)` for a single cell or `frame.glyphs()` for the full
+slice. Neither access allocates memory. Call `frame.glyphs().to_vec()` to
+retain a snapshot across frames.
+
 ## Build an indexed mesh
 
 `Mesh` owns local positions and triangles in separate buffers. Each
