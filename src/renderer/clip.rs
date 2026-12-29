@@ -1,6 +1,6 @@
 //! Clip homogeneous positions before perspective division.
 
-use crate::math::{ClipPosition, Vec4};
+use crate::math::{ClipPosition, Vec4, wide};
 
 #[cfg(test)]
 mod tests;
@@ -180,12 +180,45 @@ impl ClippedPolygon {
     }
 }
 
+// The determinant of the (x, y, w) rows is zero for an edge-on face.
+// Check the original vertices before clipping or division can move them.
+fn zero_projected_area(vertices: [Vertex; 3]) -> bool {
+    let [[ax, ay, _, aw], [bx, by, _, bw], [cx, cy, _, cw]] = vertices;
+    let terms = [
+        (ax * by, cw),
+        (-ay * bx, cw),
+        (bx * cy, aw),
+        (-by * cx, aw),
+        (cx * ay, bw),
+        (-cy * ax, bw),
+    ];
+    let products = terms.map(|(xy, w)| xy * w);
+    // A product of two f32 inputs is exact in f64. Bound the rounding from
+    // the third factor and the five additions to skip the common case.
+    let magnitude = products.iter().map(|p| p.abs()).sum::<f64>();
+    if products.iter().sum::<f64>().abs() > 8.0 * f64::EPSILON * magnitude {
+        return false;
+    }
+
+    // Resolve cancellation exactly so even very thin visible faces survive.
+    let mut parts = [0.0; 12];
+    for (i, (xy, w)) in terms.into_iter().enumerate() {
+        parts[2 * i] = products[i];
+        parts[2 * i + 1] = xy.mul_add(w, -products[i]);
+    }
+    wide::sums_to_zero(parts)
+}
+
 /// Clips a filled triangle using Sutherland-Hodgman. Keep both work buffers
 /// in double precision and exchange their borrows after each plane.
 pub(super) fn clip_triangle(positions: [ClipPosition; 3]) -> Result<ClippedPolygon, ClipError> {
+    let vertices = widen(positions)?;
+    if zero_projected_area(vertices) {
+        return Ok(ClippedPolygon::EMPTY);
+    }
     let mut first = [[0.0; 4]; CAPACITY];
     let mut second = [[0.0; 4]; CAPACITY];
-    first[..3].copy_from_slice(&widen(positions)?);
+    first[..3].copy_from_slice(&vertices);
     let (mut input, mut output) = (&mut first, &mut second);
     let mut len = 3;
     for plane in PLANES {

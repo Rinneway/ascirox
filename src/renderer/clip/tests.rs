@@ -245,6 +245,25 @@ fn empty_and_lower_dimensional_intersections_have_no_filled_face() {
 }
 
 #[test]
+fn an_edge_on_triangle_stays_empty_when_clipping_changes_its_corners() {
+    // All three points project onto 2x + y = 1, with different weights.
+    let a = p(-2.0, 5.0, 0.5, 1.0);
+    let b = p(1.0, 0.0, 1.5, 2.0);
+    let c = p(2.0, -1.0, 1.0, 3.0);
+    assert!(clip_triangle([a, b, c]).unwrap().vertices().is_empty());
+    let tilted = p(2.0, (-1.0_f32).next_up(), 1.0, 3.0);
+    assert!(!clip_triangle([a, b, tilted]).unwrap().vertices().is_empty());
+}
+
+#[test]
+fn rounding_tolerance_alone_cannot_discard_a_thin_triangle() {
+    let a = p(-1.0, -1.0, 0.5, 1.0);
+    let b = p(1.0, 1.0, 0.5, 1.0);
+    let c = p(0.0, f32::from_bits(1), 0.5, 1.0);
+    assert_eq!(clip_triangle([a, b, c]).unwrap().vertices(), [a, b, c]);
+}
+
+#[test]
 fn triangle_checks_all_vertices_even_when_behind_the_camera() {
     let behind = p(0.0, 0.0, -1.0, -1.0);
     for vertex in 0..3 {
