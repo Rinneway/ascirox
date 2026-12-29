@@ -3,4 +3,4 @@
 pub mod camera;
 pub mod math;
 pub mod mesh;
-mod renderer;
+pub mod renderer;

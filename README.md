@@ -145,6 +145,25 @@ Keep each `ClipPosition` intact for clipping. With perspective, `w = -z_view`,
 the X and Y bounds are `[-w, w]`, and the depth bounds are `[0, w]`.
 Points on or behind the eye plane retain their zero or negative `w`.
 
+## Match the camera to a terminal grid
+
+The development branch provides `Viewport` for configuring the camera.
+An 8 by 16 pixel cell has a width-to-height ratio of 0.5, the default for
+`Viewport::new`. Use `Viewport::with_cell_aspect` for other cell proportions.
+
+```rust
+use ascirox::camera::Perspective;
+use ascirox::renderer::Viewport;
+use std::f32::consts::FRAC_PI_2;
+
+let viewport = Viewport::new(120, 40).unwrap();
+assert_eq!(viewport.aspect_ratio(), 1.5);
+let lens = Perspective::new(FRAC_PI_2, viewport.aspect_ratio(), 0.1, 100.0).unwrap();
+```
+
+The projection accounts for cell proportions once. A change to the grid
+size or font metrics requires a new viewport and projection.
+
 ## Build an indexed mesh
 
 `Mesh` owns local positions and triangles in separate buffers. Each
