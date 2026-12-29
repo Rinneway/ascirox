@@ -33,6 +33,33 @@ fn world_positions_reach_clip_space_with_their_original_w() {
 }
 
 #[test]
+fn moving_the_camera_and_point_together_preserves_clip_depth() {
+    let lens = Perspective::new(FRAC_PI_2, 1.0, 1.0, 11.0).unwrap();
+    for z in [6.0, 100.0, 1_000_000.0] {
+        let camera = Camera::from_pose(Point::new(0.0, 0.0, z), UnitQuat::IDENTITY, lens).unwrap();
+        for distance in [0.5, 1.0, 5.0, 11.0, 12.0] {
+            let point = Point::new(0.0, 0.0, z - distance);
+            assert_eq!(
+                camera.project(point),
+                lens.projection() * Point::new(0.0, 0.0, -distance)
+            );
+        }
+    }
+}
+
+#[test]
+fn a_contracting_projection_can_recover_an_overflowing_view_coordinate() {
+    let eye = Point::new(-f32::MAX, 0.0, 0.0);
+    let lens = Perspective::new(FRAC_PI_2, 4.0, 1.0, 2.0).unwrap();
+    let camera = Camera::from_pose(eye, UnitQuat::IDENTITY, lens).unwrap();
+    let point = Point::new(f32::MAX, 0.0, -1.0);
+    assert!((camera.view() * point).to_vec3().x.is_infinite());
+    let clip = camera.project(point);
+    assert!(clip.to_vec4().x.is_finite());
+    assert_eq!(clip, camera.view_projection() * point);
+}
+
+#[test]
 fn projection_preserves_outside_vertices_for_clipping() {
     let lens = Perspective::new(FRAC_PI_2, 1.0, 1.0, 11.0).unwrap();
     let camera = Camera::from_pose(EYE, UnitQuat::IDENTITY, lens).unwrap();

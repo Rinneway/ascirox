@@ -1,6 +1,6 @@
 [package]
 name = "ascirox"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2024"
 description = "A software 3D renderer for ASCII wireframes and filled meshes"
 repository = "https://github.com/Rinneway/ascirox"

@@ -1,6 +1,7 @@
 use std::alloc::Layout;
 
-use crate::math::{ClipPosition, ClipSpace, LocalSpace, Transform, WorldSpace};
+use crate::camera::{Camera, CameraProjection, View};
+use crate::math::{ClipPosition, ClipSpace, LocalSpace, Projection, Transform, WorldSpace};
 use crate::mesh::Mesh;
 
 use super::clip::{ClipError, clip_segment, clip_triangle};
@@ -27,18 +28,19 @@ pub enum RenderMode {
 #[must_use = "finish the pass to borrow the completed frame"]
 pub struct RenderPass<'a> {
     renderer: &'a mut Renderer,
+    view: View,
+    projection: Projection,
     view_projection: Transform<WorldSpace, ClipSpace>,
     error: Option<RenderError>,
 }
 
 impl<'a> RenderPass<'a> {
-    pub(super) fn new(
-        renderer: &'a mut Renderer,
-        view_projection: Transform<WorldSpace, ClipSpace>,
-    ) -> Self {
+    pub(super) fn new<P: CameraProjection>(renderer: &'a mut Renderer, camera: &Camera<P>) -> Self {
         Self {
             renderer,
-            view_projection,
+            view: camera.view(),
+            projection: camera.projection(),
+            view_projection: camera.view_projection(),
             error: None,
         }
     }
@@ -73,8 +75,7 @@ impl<'a> RenderPass<'a> {
         if mesh.triangles().is_empty() {
             return Ok(());
         }
-        let mvp = self.view_projection * *model;
-        draw(self.renderer, mesh, mvp, mode, glyph).inspect_err(|&error| self.error = Some(error))
+        draw(self, mesh, model, mode, glyph).inspect_err(|&error| self.error = Some(error))
     }
 
     /// Consumes the pass and borrows the completed cells without copying them.
@@ -98,27 +99,33 @@ impl<'a> RenderPass<'a> {
 }
 
 fn draw(
-    renderer: &mut Renderer,
+    pass: &mut RenderPass<'_>,
     mesh: &Mesh,
-    mvp: Transform<LocalSpace, ClipSpace>,
+    model: &Transform<LocalSpace, WorldSpace>,
     mode: RenderMode,
     glyph: Glyph,
 ) -> Result<(), RenderError> {
+    let mvp = pass.view_projection * *model;
     if !mvp.to_mat4().is_finite() {
         return Err(RenderError::NonFiniteTransform);
     }
+    let model_view = pass.view * *model;
 
     let Renderer {
         framebuffer,
         projected,
-    } = renderer;
+    } = pass.renderer;
     let positions = mesh.positions();
     Layout::array::<ClipPosition>(positions.len()).map_err(|_| RenderError::SizeOverflow)?;
     projected.clear();
     projected
         .try_reserve(positions.len())
         .map_err(|_| RenderError::AllocationFailed)?;
-    projected.extend(positions.iter().map(|&point| mvp * point));
+    projected.extend(
+        positions
+            .iter()
+            .map(|&point| pass.projection.project_after(model_view, mvp, point)),
+    );
 
     let grid = framebuffer.viewport();
     for (triangle, face) in mesh.triangles().iter().enumerate() {

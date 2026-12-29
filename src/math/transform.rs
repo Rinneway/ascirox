@@ -160,6 +160,24 @@ impl Projection {
     pub fn try_from_mat4(matrix: Mat4) -> Option<Self> {
         matrix.is_finite().then_some(Self::new(matrix))
     }
+
+    // Apply translation before the perspective depth offset. Baking both into
+    // one f32 coefficient can move a point outside the near or far plane.
+    pub(crate) fn project_after<S: CartesianSpace>(
+        self,
+        view: Transform<S, ViewSpace>,
+        combined: Transform<S, ClipSpace>,
+        point: Point<S>,
+    ) -> ClipPosition {
+        let relative = view * point;
+        if relative.to_vec3().is_finite() {
+            self * relative
+        } else {
+            // A contracting projection can keep the final coordinates finite
+            // even when an intermediate view-space coordinate overflows.
+            combined * point
+        }
+    }
 }
 
 impl<From: CartesianSpace> Mul<Point<From>> for Transform<From, ClipSpace> {
