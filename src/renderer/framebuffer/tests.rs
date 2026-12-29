@@ -135,6 +135,36 @@ fn invalid_depths_leave_both_arrays_untouched() {
 }
 
 #[test]
+fn reversing_a_wireframe_edge_preserves_every_glyph_and_depth() {
+    use crate::math::{ClipPosition, Vec4};
+    use crate::renderer::{line::rasterize_line, ndc::NdcPosition};
+
+    let grid = Viewport::new(4, 4).unwrap();
+    let mut forward = Framebuffer::new(grid).unwrap();
+    let mut reverse = Framebuffer::new(grid).unwrap();
+    let mark = Glyph::new(b'#').unwrap();
+    // Every corner, center and edge midpoint in the grid, including its perimeter.
+    let endpoint = |i: usize, depth| {
+        let x = (i % 9) as f32 * 0.25 - 1.0;
+        let y = (i / 9) as f32 * 0.25 - 1.0;
+        let clip = ClipPosition::new(Vec4::new(x, y, depth, 1.0));
+        grid.to_screen(NdcPosition::try_from(clip).unwrap())
+    };
+    for i in 0..81 {
+        for j in 0..81 {
+            let a = endpoint(i, 0.1);
+            let b = endpoint(j, 0.9);
+            forward.clear(Glyph::SPACE);
+            reverse.clear(Glyph::SPACE);
+            rasterize_line(&mut forward, [a, b], mark);
+            rasterize_line(&mut reverse, [b, a], mark);
+            assert_eq!(forward.glyphs, reverse.glyphs, "{a:?} to {b:?}");
+            assert_eq!(forward.depths, reverse.depths, "{a:?} to {b:?}");
+        }
+    }
+}
+
+#[test]
 fn cell_count_and_depth_byte_overflow_are_rejected_before_allocation() {
     let too_many_depths = isize::MAX as usize / size_of::<f32>() + 1;
     for (width, height) in [(usize::MAX, 2), (too_many_depths, 1)] {
