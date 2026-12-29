@@ -37,3 +37,48 @@ impl fmt::Display for ViewportError {
 }
 
 impl std::error::Error for ViewportError {}
+
+/// A failure while creating, resizing or drawing into a renderer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RenderError {
+    /// A frame or projected vertex buffer exceeds the platform's size limit.
+    SizeOverflow,
+    /// The allocator could not reserve space for a buffer.
+    AllocationFailed,
+    /// The combined model, view and projection matrix contains NaN or infinity.
+    NonFiniteTransform,
+    /// A referenced position produced a non-finite clip coordinate.
+    NonFiniteVertex {
+        /// Zero-based index in the mesh's position buffer.
+        vertex: usize,
+    },
+    /// The clipper could not produce a valid polygon.
+    ClippingFailed {
+        /// Zero-based index in the mesh's triangle buffer.
+        triangle: usize,
+    },
+    /// A clipped position could not be converted to normalized coordinates.
+    InvalidProjection {
+        /// Zero-based index in the mesh's triangle buffer.
+        triangle: usize,
+    },
+}
+
+impl fmt::Display for RenderError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::SizeOverflow => f.write_str("render buffer size exceeds the platform limit"),
+            Self::AllocationFailed => f.write_str("could not allocate a render buffer"),
+            Self::NonFiniteTransform => f.write_str("combined transform is not finite"),
+            Self::NonFiniteVertex { vertex } => {
+                write!(f, "projected vertex {vertex} is not finite")
+            }
+            Self::ClippingFailed { triangle } => write!(f, "could not clip triangle {triangle}"),
+            Self::InvalidProjection { triangle } => {
+                write!(f, "could not normalize clipped triangle {triangle}")
+            }
+        }
+    }
+}
+
+impl std::error::Error for RenderError {}

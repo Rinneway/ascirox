@@ -171,7 +171,7 @@ fn cell_count_and_depth_byte_overflow_are_rejected_before_allocation() {
         let viewport = Viewport::new(width, height).unwrap();
         assert_eq!(
             Framebuffer::new(viewport).err(),
-            Some(FramebufferError::SizeOverflow)
+            Some(RenderError::SizeOverflow)
         );
     }
 }

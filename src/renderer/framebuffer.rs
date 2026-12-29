@@ -1,6 +1,6 @@
 use std::alloc::Layout;
 
-use super::{Glyph, Viewport};
+use super::{Glyph, RenderError, Viewport};
 
 #[cfg(test)]
 mod tests;
@@ -67,12 +67,6 @@ impl<'a> Frame<'a> {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum FramebufferError {
-    SizeOverflow,
-    AllocationFailed,
-}
-
 /// Both arrays use the same row-major index for a cell.
 pub(super) struct Framebuffer {
     viewport: Viewport,
@@ -81,22 +75,22 @@ pub(super) struct Framebuffer {
 }
 
 impl Framebuffer {
-    pub(super) fn new(viewport: Viewport) -> Result<Self, FramebufferError> {
+    pub(super) fn new(viewport: Viewport) -> Result<Self, RenderError> {
         let len = viewport
             .width()
             .checked_mul(viewport.height())
-            .ok_or(FramebufferError::SizeOverflow)?;
+            .ok_or(RenderError::SizeOverflow)?;
         // Depths are the larger array. Check its byte size before allocating either.
-        Layout::array::<f32>(len).map_err(|_| FramebufferError::SizeOverflow)?;
+        Layout::array::<f32>(len).map_err(|_| RenderError::SizeOverflow)?;
 
         let mut glyphs = Vec::new();
         let mut depths = Vec::new();
         glyphs
             .try_reserve_exact(len)
-            .map_err(|_| FramebufferError::AllocationFailed)?;
+            .map_err(|_| RenderError::AllocationFailed)?;
         depths
             .try_reserve_exact(len)
-            .map_err(|_| FramebufferError::AllocationFailed)?;
+            .map_err(|_| RenderError::AllocationFailed)?;
         glyphs.resize(len, Glyph::SPACE);
         depths.resize(len, f32::INFINITY);
         Ok(Self {
@@ -106,6 +100,10 @@ impl Framebuffer {
         })
     }
 
+    pub(super) const fn viewport(&self) -> Viewport {
+        self.viewport
+    }
+
     pub(super) fn clear(&mut self, background: Glyph) {
         self.glyphs.fill(background);
         self.depths.fill(f32::INFINITY);
@@ -113,6 +111,10 @@ impl Framebuffer {
 
     /// Returns true if the fragment replaces both the glyph and depth.
     /// Depth must be in `[0, 1]`. The first fragment wins ties, even for spaces.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "The drawing pass will call the rasterizers")
+    )]
     pub(super) fn write_fragment(&mut self, x: usize, y: usize, depth: f32, glyph: Glyph) -> bool {
         let Some(index) = cell_index(&self.viewport, x, y) else {
             return false;
