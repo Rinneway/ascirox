@@ -8,6 +8,19 @@ The library has no external dependencies. It stores coordinates as `f32`
 and uses `f64` for intermediate calculations such as dot products and
 surface normals.
 
+## Add Ascirox to a Rust project
+
+Run this command in your application's directory in Bash or PowerShell.
+
+```sh
+cargo add ascirox
+```
+
+Import the types you need from `ascirox::camera`, `ascirox::math`,
+`ascirox::mesh` and `ascirox::renderer`. The [frame example](#render-a-frame)
+below shows how to draw a mesh in your own application. To run the bundled
+examples, use a checkout of the [Ascirox repository](https://github.com/Rinneway/ascirox).
+
 ## Watch the rotation demo
 
 Run this command from the repository root in Bash or PowerShell. Use an
@@ -357,6 +370,20 @@ cargo +stable test --release --locked
 cargo +stable test --locked --example rotation
 cargo +stable doc --no-deps --locked
 ```
+
+## Publishing
+
+For each release, update the package version in `Cargo.toml`, refresh
+`Cargo.lock` and merge the changes into `main`. Publish a GitHub release
+with a matching tag such as `v0.3.0`. For a version such as `0.3.0-rc.1`,
+use `v0.3.0-rc.1` and mark the GitHub release as a prerelease.
+
+The [publish workflow](https://github.com/Rinneway/ascirox/blob/main/.github/workflows/publish.yml)
+tests the tagged commit and runs a Cargo dry run before uploading a new
+version. It uses [Trusted Publishing](https://crates.io/docs/trusted-publishing)
+with the GitHub environment `crates-io` and workflow filename `publish.yml`.
+Publishing a draft triggers the workflow. Saving a draft or pushing a tag alone
+does not.
 
 ## License and attribution
 
