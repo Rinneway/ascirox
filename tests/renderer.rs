@@ -65,6 +65,43 @@ fn translating_the_camera_and_mesh_preserves_near_plane_coverage() {
 }
 
 #[test]
+fn clipped_faces_keep_depth_ties_for_every_vertex_order() {
+    let mut renderer = Renderer::new(Viewport::new(9, 9).unwrap()).unwrap();
+    let positions = [
+        Point3::new(-1.5, -1.25, 0.25),
+        Point3::new(0.0625, -0.75, 0.75),
+        Point3::new(0.0625, 0.75, 0.5),
+    ];
+    let first = Glyph::new(b'A').unwrap();
+    let second = Glyph::new(b'B').unwrap();
+    let meshes = [
+        [0, 1, 2],
+        [0, 2, 1],
+        [1, 2, 0],
+        [1, 0, 2],
+        [2, 0, 1],
+        [2, 1, 0],
+    ]
+    .map(|order| {
+        let corners = order.map(|j| positions[j]).to_vec();
+        Mesh::new(corners, vec![Triangle::new([0, 1, 2]).unwrap()]).unwrap()
+    });
+    for original in &meshes {
+        let mut pass = renderer.begin_frame(&camera(0.0), Glyph::SPACE);
+        let model = model(0.0, 0.0);
+        pass.draw_mesh(original, &model, RenderMode::Solid, first)
+            .unwrap();
+        for mesh in &meshes {
+            pass.draw_mesh(mesh, &model, RenderMode::Solid, second)
+                .unwrap();
+        }
+        let frame = pass.finish().unwrap();
+        assert!(frame.glyphs().contains(&first));
+        assert!(!frame.glyphs().contains(&second));
+    }
+}
+
+#[test]
 fn mixed_modes_and_repeated_instances_share_depth_in_both_draw_orders() {
     let mut renderer = Renderer::new(Viewport::new(8, 8).unwrap()).unwrap();
     let mesh = square();
