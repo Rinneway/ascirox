@@ -48,10 +48,9 @@ pub(crate) fn are_collinear(points: [Vec3; 3]) -> bool {
     })
 }
 
-fn sums_to_zero(products: [f64; 6]) -> bool {
-    // Each product of two finite f32 values fits exactly in f64. FastTwoSum
-    // keeps the rounding error of each addition in a lower component.
-    let mut parts = [0.0_f64; 6];
+pub(crate) fn sums_to_zero<const N: usize>(products: [f64; N]) -> bool {
+    // FastTwoSum keeps the rounding error of each addition in a lower component.
+    let mut parts = [0.0_f64; N];
     for (i, mut term) in products.into_iter().enumerate() {
         for part in &mut parts[..i] {
             if part.abs() > term.abs() {
@@ -63,5 +62,5 @@ fn sums_to_zero(products: [f64; 6]) -> bool {
         }
         parts[i] = term;
     }
-    parts == [0.0; 6]
+    parts == [0.0; N]
 }

@@ -102,6 +102,27 @@ fn clipped_faces_keep_depth_ties_for_every_vertex_order() {
 }
 
 #[test]
+fn an_edge_on_face_has_no_fill_even_when_its_screen_coordinates_round() {
+    let mesh = Mesh::new(
+        vec![
+            Point3::new(-1.0, -1.0, 0.0),
+            Point3::new(-0.9, -0.9, 0.5),
+            Point3::new(-0.8, -0.8, 0.25),
+        ],
+        vec![Triangle::new([0, 1, 2]).unwrap()],
+    )
+    .unwrap();
+    let mark = Glyph::new(b'#').unwrap();
+    let mut renderer = Renderer::new(Viewport::new(81, 81).unwrap()).unwrap();
+    for mode in [RenderMode::Solid, RenderMode::Wireframe] {
+        let mut pass = renderer.begin_frame(&camera(0.0), Glyph::SPACE);
+        pass.draw_mesh(&mesh, &model(0.0, 0.0), mode, mark).unwrap();
+        let visible = pass.finish().unwrap().glyphs().contains(&mark);
+        assert_eq!(visible, mode == RenderMode::Wireframe);
+    }
+}
+
+#[test]
 fn mixed_modes_and_repeated_instances_share_depth_in_both_draw_orders() {
     let mut renderer = Renderer::new(Viewport::new(8, 8).unwrap()).unwrap();
     let mesh = square();
