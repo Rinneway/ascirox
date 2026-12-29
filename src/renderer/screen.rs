@@ -49,6 +49,7 @@ mod tests {
     use crate::renderer::Glyph;
     use crate::renderer::clip::{clip_segment, clip_triangle};
     use crate::renderer::framebuffer::Framebuffer;
+    use crate::renderer::line::rasterize_line;
     use std::f32::consts::FRAC_PI_2;
 
     fn screen(viewport: Viewport, clip: ClipPosition) -> ScreenPosition {
@@ -131,6 +132,75 @@ mod tests {
             assert!(!buffer.write_fragment(1, 1, far, back));
             assert_eq!(buffer.frame().get(1, 1), Some(front));
         }
+    }
+
+    #[test]
+    fn projected_wireframe_keeps_the_original_edges_when_the_tip_leaves_the_grid() {
+        let mesh = Mesh::new(
+            vec![
+                Point3::new(0.0, 6.0, 0.0),
+                Point3::new(-6.0, -6.0, 0.0),
+                Point3::new(6.0, -6.0, 0.0),
+            ],
+            vec![Triangle::new([0, 1, 2]).unwrap()],
+        )
+        .unwrap();
+        let grid = Viewport::new(17, 9).unwrap();
+        let lens = Perspective::new(FRAC_PI_2, grid.aspect_ratio(), 1.0, 20.0).unwrap();
+        let camera =
+            Camera::from_pose(Point::new(0.0, 0.0, 0.0), UnitQuat::IDENTITY, lens).unwrap();
+        let mut buffer = Framebuffer::new(grid).unwrap();
+        let mut draw = |offset_y| {
+            buffer.clear(Glyph::new(b'.').unwrap());
+            let model = Transform::<LocalSpace, WorldSpace>::translation(Direction::new(
+                0.0, offset_y, -9.0,
+            ))
+            .unwrap();
+            let mvp = camera.view_projection() * model;
+            let [a, b, c] = mesh.triangle_positions(0).unwrap().map(|p| mvp * p);
+            for edge in [[a, b], [b, c], [c, a]] {
+                if let Some(clipped) = clip_segment(edge).unwrap() {
+                    let endpoints = clipped.map(|p| screen(grid, p));
+                    rasterize_line(&mut buffer, endpoints, Glyph::new(b'#').unwrap());
+                }
+            }
+            let rows = buffer
+                .frame()
+                .rows()
+                .map(|row| row.iter().map(|g| g.as_char()).collect::<String>())
+                .collect::<Vec<_>>();
+            println!("\n{}", rows.join("\n"));
+            rows
+        };
+
+        assert_eq!(
+            draw(0.0),
+            [
+                ".................",
+                "........#........",
+                ".......#.#.......",
+                "......#...#......",
+                ".....#.....#.....",
+                "....#.......#....",
+                "...#.........#...",
+                "..#############..",
+                ".................",
+            ]
+        );
+
+        // Clipping the two sides leaves a gap at the top instead of a new edge.
+        let clipped = draw(6.5);
+        assert_eq!(
+            clipped[..5],
+            [
+                ".....##...##.....",
+                ".....#.....#.....",
+                "....#.......#....",
+                "...#.........#...",
+                "..#############..",
+            ]
+        );
+        assert!(clipped[5..].iter().all(|row| !row.contains('#')));
     }
 
     #[test]
