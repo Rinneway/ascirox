@@ -137,3 +137,122 @@ fn clipping_a_long_diagonal_preserves_both_coordinates_at_the_corners() {
     let expected = [p(-1.0, -1.0, 0.5, 1.0), p(1.0, 1.0, 0.5, 1.0)];
     assert_eq!(clip_segment(diagonal), Ok(Some(expected)));
 }
+
+const INSIDE: [ClipPosition; 3] = [
+    p(-1.0, -1.0, 0.0, 1.0),
+    p(1.0, -1.0, 1.0, 1.0),
+    p(0.0, 1.0, 0.5, 1.0),
+];
+
+// In the coordinates (x, y, 2z - 1), the triangle lies on x + y + (2z - 1) = 0.
+// The cube cuts a hexagon in that plane. The triangle trims alternate corners.
+const NINE_CORNERS: [ClipPosition; 3] = [
+    p(1.5, 0.0, -0.25, 1.0),
+    p(-1.5, 1.5, 0.5, 1.0),
+    p(0.0, -1.5, 1.25, 1.0),
+];
+
+#[test]
+fn triangle_preserves_boundary_vertices_and_input_order() {
+    let [a, b, c] = INSIDE;
+    for triangle in [INSIDE, [c, b, a], [b, c, a]] {
+        assert_eq!(clip_triangle(triangle).unwrap().vertices(), triangle);
+    }
+}
+
+#[test]
+fn near_plane_cuts_one_corner_with_the_same_hits_as_wireframe_edges() {
+    let a = p(0.0, 0.5, -1.0, 1.0);
+    let b = p(-1.0, -1.0, 1.0, 3.0);
+    let c = p(1.0, -1.0, 1.0, 3.0);
+    let left = p(-0.5, -0.25, 0.0, 2.0);
+    let right = p(0.5, -0.25, 0.0, 2.0);
+    let polygon = clip_triangle([a, b, c]).unwrap();
+    assert_eq!(polygon.vertices(), [right, left, b, c]);
+    assert_eq!(clip_segment([b, a]), Ok(Some([b, left])));
+    assert_eq!(clip_segment([a, c]), Ok(Some([right, c])));
+    assert_eq!(
+        clip_triangle([a, c, b]).unwrap().vertices(),
+        [left, right, c, b]
+    );
+}
+
+#[test]
+fn all_corners_can_be_outside_a_visible_triangle() {
+    let triangle = [
+        p(-4.0, -2.0, 0.5, 1.0),
+        p(4.0, -2.0, 0.5, 1.0),
+        p(0.0, 4.0, 0.5, 1.0),
+    ];
+    let clipped = clip_triangle(triangle).unwrap();
+    assert_eq!(clipped.vertices().len(), 4);
+    for x in [-1.0, 1.0] {
+        for y in [-1.0, 1.0] {
+            assert!(clipped.vertices().contains(&p(x, y, 0.5, 1.0)));
+        }
+    }
+}
+
+#[test]
+fn all_six_planes_can_contribute_to_a_nine_corner_polygon() {
+    let polygon = clip_triangle(NINE_CORNERS).unwrap();
+    let vertices = polygon.vertices();
+    assert_eq!(vertices.len(), 9);
+    for (i, &v) in vertices.iter().enumerate() {
+        assert_inside(v);
+        assert!(!vertices[..i].contains(&v));
+        let Vec4 { x, y, z, .. } = v.to_vec4();
+        assert_eq!(x + y + 2.0 * z, 1.0);
+    }
+    for plane in PLANES {
+        let on_plane = vertices
+            .iter()
+            .filter(|&&v| plane.evaluate(widen([v]).unwrap()[0]) == 0.0)
+            .count();
+        assert_eq!(on_plane, 2);
+    }
+}
+
+#[test]
+fn a_corner_on_the_plane_is_emitted_once_even_next_to_an_outside_edge() {
+    let on = p(1.0, 1.0, 0.5, 1.0);
+    let out = p(2.0, 0.0, 0.5, 1.0);
+    let cut = p(1.0, 0.0, 0.5, 1.0);
+    assert_eq!(
+        clip_triangle([on, out, CENTER]).unwrap().vertices(),
+        [on, cut, CENTER]
+    );
+    assert_eq!(
+        clip_triangle([CENTER, out, on]).unwrap().vertices(),
+        [CENTER, cut, on]
+    );
+}
+
+#[test]
+fn empty_and_lower_dimensional_intersections_have_no_filled_face() {
+    let [a, b, _] = INSIDE;
+    let below = p(0.0, -2.0, 0.5, 1.0);
+    for triangle in [
+        [below, below, below],
+        [a, b, below],
+        [a, below, below],
+        [ORIGIN, a, b],
+        [a, b, a],
+        [p(0.0, 0.0, 0.0, -1.0); 3],
+    ] {
+        assert!(clip_triangle(triangle).unwrap().vertices().is_empty());
+    }
+}
+
+#[test]
+fn triangle_checks_all_vertices_even_when_behind_the_camera() {
+    let behind = p(0.0, 0.0, -1.0, -1.0);
+    for vertex in 0..3 {
+        let mut triangle = [behind; 3];
+        triangle[vertex] = p(0.0, f32::NAN, -1.0, -1.0);
+        assert_eq!(
+            clip_triangle(triangle).unwrap_err(),
+            ClipError::NonFiniteInput { vertex }
+        );
+    }
+}

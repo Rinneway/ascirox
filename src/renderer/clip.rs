@@ -10,6 +10,7 @@ type Vertex = [f64; 4];
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ClipError {
     NonFiniteInput { vertex: usize },
+    PolygonOverflow,
 }
 
 #[derive(Clone, Copy)]
@@ -117,4 +118,85 @@ pub(super) fn clip_segment(
         (Some(p), None) | (None, Some(p)) => Some([p, p]),
         (None, None) => None,
     })
+}
+
+// Each half-space can add at most one corner to a convex polygon.
+const CAPACITY: usize = 3 + PLANES.len();
+
+/// Visible corners in input winding order, with no closing duplicate.
+#[derive(Debug)]
+pub(super) struct ClippedPolygon {
+    vertices: [ClipPosition; CAPACITY],
+    len: usize,
+}
+
+impl ClippedPolygon {
+    const EMPTY: Self = Self {
+        vertices: [ClipPosition::new(Vec4::new(0.0, 0.0, 0.0, 0.0)); CAPACITY],
+        len: 0,
+    };
+
+    pub(super) fn vertices(&self) -> &[ClipPosition] {
+        &self.vertices[..self.len]
+    }
+
+    fn from_clipped(input: &[Vertex]) -> Self {
+        let mut polygon = Self::EMPTY;
+        // Distinct intersections can round to the same stored position.
+        for point in input.iter().copied().filter_map(projectable) {
+            if polygon.vertices().last() != Some(&point) {
+                polygon.vertices[polygon.len] = point;
+                polygon.len += 1;
+            }
+        }
+        if polygon.len > 1 && polygon.vertices().first() == polygon.vertices().last() {
+            polygon.len -= 1;
+        }
+        if polygon.len < 3 {
+            polygon.len = 0;
+        }
+        polygon
+    }
+}
+
+/// Clips a filled triangle using Sutherland-Hodgman. Keep both work buffers
+/// in double precision and exchange their borrows after each plane.
+pub(super) fn clip_triangle(positions: [ClipPosition; 3]) -> Result<ClippedPolygon, ClipError> {
+    let mut first = [[0.0; 4]; CAPACITY];
+    let mut second = [[0.0; 4]; CAPACITY];
+    first[..3].copy_from_slice(&widen(positions)?);
+    let (mut input, mut output) = (&mut first, &mut second);
+    let mut len = 3;
+    for plane in PLANES {
+        len = clip_against(plane, &input[..len], output)?;
+        if len < 3 {
+            return Ok(ClippedPolygon::EMPTY);
+        }
+        std::mem::swap(&mut input, &mut output);
+    }
+    Ok(ClippedPolygon::from_clipped(&input[..len]))
+}
+
+fn clip_against(
+    plane: ClipPlane,
+    input: &[Vertex],
+    output: &mut [Vertex; CAPACITY],
+) -> Result<usize, ClipError> {
+    let mut slots = output.iter_mut();
+    let mut a = input[input.len() - 1];
+    let mut da = plane.evaluate(a);
+    for &b in input {
+        let db = plane.evaluate(b);
+        // Only strict crossings create a vertex. Endpoints on the plane
+        // already enter the output once as the end of their incoming edge.
+        if (da < 0.0 && db > 0.0) || (da > 0.0 && db < 0.0) {
+            *slots.next().ok_or(ClipError::PolygonOverflow)? = plane.intersection(a, b, da, db);
+        }
+        if db >= 0.0 {
+            *slots.next().ok_or(ClipError::PolygonOverflow)? = b;
+        }
+        a = b;
+        da = db;
+    }
+    Ok(CAPACITY - slots.len())
 }
