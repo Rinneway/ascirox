@@ -186,6 +186,12 @@ Use `frame.get(x, y)` for a single cell or `frame.glyphs()` for the full
 slice. Neither access allocates memory. Call `frame.glyphs().to_vec()` to
 retain a snapshot across frames.
 
+The internal framebuffer stores a depth for each cell. After clipping and
+perspective division, depth ranges from 0 (near) to 1 (far). The closest
+fragment wins. Equal depths keep the first glyph, and a space occludes
+farther fragments just like any other glyph. Clearing resets every depth
+to positive infinity so a fragment on the far plane can still be drawn.
+
 ## Build an indexed mesh
 
 `Mesh` owns local positions and triangles in separate buffers. Each

@@ -46,7 +46,9 @@ mod tests {
         ClipPosition, Direction, LocalSpace, Point, Point3, Transform, UnitQuat, Vec4, WorldSpace,
     };
     use crate::mesh::{Mesh, Triangle};
+    use crate::renderer::Glyph;
     use crate::renderer::clip::{clip_segment, clip_triangle};
+    use crate::renderer::framebuffer::Framebuffer;
     use std::f32::consts::FRAC_PI_2;
 
     fn screen(viewport: Viewport, clip: ClipPosition) -> ScreenPosition {
@@ -102,6 +104,33 @@ mod tests {
         assert!((dx - 20.0).abs() < 1e-5);
         assert!((far.x() - center.x() - dx * 0.5).abs() < 1e-5);
         assert_eq!((near.depth(), far.depth()), (0.625, 0.9375));
+    }
+
+    #[test]
+    fn projected_points_on_one_camera_ray_compete_for_the_same_cell() {
+        let grid = Viewport::new(3, 3).unwrap();
+        let lens = Perspective::new(FRAC_PI_2, grid.aspect_ratio(), 1.0, 5.0).unwrap();
+        let camera =
+            Camera::from_pose(Point::new(0.0, 0.0, 0.0), UnitQuat::IDENTITY, lens).unwrap();
+        let front = Glyph::new(b'N').unwrap();
+        let back = Glyph::new(b'F').unwrap();
+        let mut buffer = Framebuffer::new(grid).unwrap();
+
+        // The second segment crosses both depth planes before division by w.
+        for (zs, expected) in [([-2.0, -4.0], [0.625, 0.9375]), ([-0.5, -6.0], [0.0, 1.0])] {
+            let segment = zs.map(|z| camera.project(Point::new(0.0, 0.0, z)));
+            let [near, far] = clip_segment(segment).unwrap().unwrap().map(|clip| {
+                let point = screen(grid, clip);
+                assert_eq!((point.x(), point.y()), (1.5, 1.5));
+                point.depth()
+            });
+            assert_eq!([near, far], expected);
+            buffer.clear(Glyph::SPACE);
+            assert!(buffer.write_fragment(1, 1, far, back));
+            assert!(buffer.write_fragment(1, 1, near, front));
+            assert!(!buffer.write_fragment(1, 1, far, back));
+            assert_eq!(buffer.frame().get(1, 1), Some(front));
+        }
     }
 
     #[test]
