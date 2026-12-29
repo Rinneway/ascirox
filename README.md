@@ -198,11 +198,19 @@ depth in screen space and samples both endpoints. Points on the right or
 bottom boundary fall in the last column or row. Reversing an edge preserves
 its coverage and depth.
 
-To preview a wireframe triangle before and after its tip crosses the top
-of the grid, run the test from Bash or PowerShell.
+The internal triangle rasterizer tests cell centers inside each triangle's
+bounding box. On a shared edge, the top-left rule assigns each center to
+one face. Barycentric weights interpolate the projected depth at that center.
+Both windings are visible. A triangle with zero projected area covers no cells.
+
+Run the previews from Bash or PowerShell. The wireframe test draws the
+original edges. The fill tests show a triangle before and after clipping,
+then two intersecting faces marked with `#` and `+`. Reversing the draw
+order produces the same image for these faces.
 
 ```sh
 cargo +stable test --locked --lib projected_wireframe -- --nocapture
+cargo +stable test --locked --lib projected_fill -- --nocapture --test-threads=1
 ```
 
 ## Build an indexed mesh
