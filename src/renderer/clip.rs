@@ -140,6 +140,20 @@ impl ClippedPolygon {
         &self.vertices[..self.len]
     }
 
+    /// Pick the same fan root for every rotation or reversal of the input.
+    /// Different diagonals can change interpolated depths after rounding.
+    pub(super) fn align_fan(&mut self) {
+        let vertices = &mut self.vertices[..self.len];
+        let root = (0..vertices.len()).min_by_key(|&i| {
+            let Vec4 { x, y, z, w } = vertices[i].to_vec4();
+            // Only a stable ordering is needed. Treat both signs of zero alike.
+            [x, y, z, w].map(|v| if v == 0.0 { 0 } else { v.to_bits() })
+        });
+        if let Some(root) = root {
+            vertices.rotate_left(root);
+        }
+    }
+
     /// Yields a triangle fan for filling. Wireframes use the original
     /// clipped edges, so they never draw the fan's internal diagonals.
     pub(super) fn triangles(&self) -> impl Iterator<Item = [ClipPosition; 3]> + '_ {

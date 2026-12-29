@@ -155,8 +155,9 @@ fn draw(
                 }
             }
             RenderMode::Solid => {
-                let polygon = clip_triangle(indices.map(|i| projected[i]))
+                let mut polygon = clip_triangle(indices.map(|i| projected[i]))
                     .map_err(|error| failure(error, &indices))?;
+                polygon.align_fan();
                 for [a, b, c] in polygon.triangles() {
                     rasterize_triangle(framebuffer, [screen(a)?, screen(b)?, screen(c)?], glyph);
                 }
