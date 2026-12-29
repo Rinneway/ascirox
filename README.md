@@ -1,12 +1,30 @@
 # Ascirox
 
-Ascirox is a Rust library for rendering 3D meshes into ASCII cells. The
-development branch supports wireframes, filled triangles and depth testing.
-The published 0.1.0 release covers geometry through homogeneous clip space.
+Ascirox is a Rust library for rendering 3D meshes into ASCII cells on the CPU.
+Version 0.2.0 clips triangles and edges to the camera's view, draws wireframes
+or filled surfaces and tests depth across all objects in a frame.
 
 The library has no external dependencies. It stores coordinates as `f32`
 and uses `f64` for intermediate calculations such as dot products and
 surface normals.
+
+## Watch the rotation demo
+
+Run this command from the repository root in Bash or PowerShell. Use an
+ANSI terminal with at least 80 columns and 24 rows and a monospaced font.
+
+```sh
+cargo +stable run --release --locked --example rotation
+```
+
+A cube, a torus and a trefoil knot rotate in turn for six seconds each.
+The sequence repeats until you press Ctrl+C. Redirecting output to a file
+or pipe produces one still per model, without terminal escape sequences.
+
+The example builds the meshes once and computes each rotation from elapsed
+time. It selects a glyph for each face from the angle between its normal
+and a fixed light direction. Timing, shading and terminal output all live
+in the example. The library returns a grid of cells.
 
 ## Render a frame
 
@@ -208,7 +226,7 @@ Points on or behind the eye plane retain their zero or negative `w`.
 
 ## Match the camera to a terminal grid
 
-The development branch provides `Viewport` for configuring the camera.
+Use `Viewport` to match the camera's aspect ratio to the terminal grid.
 An 8 by 16 pixel cell has a width-to-height ratio of 0.5, the default for
 `Viewport::new`. Use `Viewport::with_cell_aspect` for other cell proportions.
 
@@ -328,14 +346,15 @@ assert_eq!(normal.to_vec3(), Vec3::Z);
 ## Development
 
 Use stable Rust with Cargo, rustfmt and Clippy. Run these checks from the
-repository root on Windows or Linux.
+repository root in Bash or PowerShell.
 
-```powershell
+```sh
 cargo +stable fmt --all -- --check
 cargo +stable build --locked
 cargo +stable clippy --locked --all-targets -- -D warnings
 cargo +stable test --locked
 cargo +stable test --release --locked
+cargo +stable test --locked --example rotation
 cargo +stable doc --no-deps --locked
 ```
 
