@@ -27,6 +27,8 @@ jobs:
         run: cargo +stable test --locked
       - name: Test optimized build
         run: cargo +stable test --release --locked
+      - name: Test rotation example
+        run: cargo +stable test --locked --example rotation
       - name: Check public documentation
         env:
           RUSTDOCFLAGS: -D warnings -D missing_docs
