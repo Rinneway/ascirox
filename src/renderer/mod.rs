@@ -6,6 +6,7 @@
 )]
 mod clip;
 mod error;
+mod glyph;
 #[cfg_attr(
     not(test),
     expect(
@@ -21,5 +22,6 @@ mod ndc;
 mod screen;
 mod viewport;
 
-pub use error::ViewportError;
+pub use error::{GlyphError, ViewportError};
+pub use glyph::Glyph;
 pub use viewport::Viewport;

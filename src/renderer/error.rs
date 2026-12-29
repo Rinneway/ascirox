@@ -1,5 +1,17 @@
 use std::fmt;
 
+/// A byte or character outside the printable ASCII range.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GlyphError;
+
+impl fmt::Display for GlyphError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("glyph must be a printable ASCII character (0x20 through 0x7E)")
+    }
+}
+
+impl std::error::Error for GlyphError {}
+
 /// An invalid viewport dimension or aspect ratio.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ViewportError {
