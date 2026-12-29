@@ -41,6 +41,30 @@ fn square() -> Mesh {
 }
 
 #[test]
+fn translating_the_camera_and_mesh_preserves_near_plane_coverage() {
+    let mut renderer = Renderer::new(Viewport::new(9, 9).unwrap()).unwrap();
+    let lens = Perspective::new(FRAC_PI_2, 1.0, 1.0, 11.0).unwrap();
+    let mark = Glyph::new(b'#').unwrap();
+    let mesh = square();
+    for mode in [RenderMode::Solid, RenderMode::Wireframe] {
+        let mut render = |z, distance| {
+            let camera =
+                Camera::from_pose(Point::new(0.0, 0.0, z), UnitQuat::IDENTITY, lens).unwrap();
+            let mut pass = renderer.begin_frame(&camera, Glyph::SPACE);
+            pass.draw_mesh(&mesh, &model(0.0, z - distance), mode, mark)
+                .unwrap();
+            pass.finish().unwrap().glyphs().to_vec()
+        };
+        let original = render(0.0, 1.0);
+        assert!(original.contains(&mark));
+        for z in [6.0, 100.0, 1_000_000.0] {
+            assert_eq!(render(z, 1.0), original);
+            assert!(!render(z, 0.5).contains(&mark));
+        }
+    }
+}
+
+#[test]
 fn mixed_modes_and_repeated_instances_share_depth_in_both_draw_orders() {
     let mut renderer = Renderer::new(Viewport::new(8, 8).unwrap()).unwrap();
     let mesh = square();

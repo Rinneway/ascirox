@@ -85,8 +85,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-`begin_frame` clears the cells and depth buffer and copies the camera's
-view-projection matrix. Each draw borrows its mesh and model transform.
+`begin_frame` clears the cells and depth buffer and copies the camera
+matrices. Each draw borrows its mesh and model transform.
 The renderer reuses space for projected vertices across objects and frames.
 `Wireframe` tests only the original edges against the depth buffer. The
 empty interior of a wireframe does not hide geometry behind it.
@@ -232,7 +232,10 @@ The orientation in `from_pose` rotates the camera axes into world space.
 `look_at` uses the up direction to resolve roll. Both constructors return
 a `CameraError` if the view or the combined transform cannot be built.
 
-For a mesh, compute `camera.view_projection() * model` once per object.
+The renderer computes `camera.view() * model` once per object and projects
+the camera-relative positions. This keeps small depth offsets intact when
+the camera and object move together. The cached `camera.view_projection()`
+rounds its coefficients to `f32` and can lose precision at clip boundaries.
 Keep each `ClipPosition` intact for clipping. With perspective, `w = -z_view`,
 the X and Y bounds are `[-w, w]`, and the depth bounds are `[0, w]`.
 Points on or behind the eye plane retain their zero or negative `w`.

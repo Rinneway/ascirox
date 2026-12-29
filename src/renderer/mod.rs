@@ -53,7 +53,7 @@ impl Renderer {
         Ok(())
     }
 
-    /// Clears the cells and depth buffer and captures the camera's view-projection matrix.
+    /// Clears the cells and depth buffer and captures the camera matrices.
     /// The pass borrows the renderer exclusively. The camera can be reused immediately.
     ///
     /// ```compile_fail
@@ -71,6 +71,6 @@ impl Renderer {
         background: Glyph,
     ) -> RenderPass<'_> {
         self.framebuffer.clear(background);
-        RenderPass::new(self, camera.view_projection())
+        RenderPass::new(self, camera)
     }
 }

@@ -75,13 +75,14 @@ impl<P: CameraProjection> Camera<P> {
         self.lens.projection()
     }
 
-    /// Returns the cached `projection * view` transform. Multiply it by
-    /// a model transform on the right to project local points.
+    /// Returns the cached `projection * view` transform. Its coefficients
+    /// round to `f32`. Prefer [Self::project] for points near a clip plane.
     pub const fn view_projection(&self) -> Transform<WorldSpace, ClipSpace> {
         self.view_projection
     }
 
-    /// Projects a world point without clipping or dividing by `w`.
+    /// Projects a world point in camera-relative coordinates without
+    /// clipping or dividing by `w`.
     ///
     /// ```compile_fail
     /// use ascirox::camera::{Camera, Perspective};
@@ -91,6 +92,7 @@ impl<P: CameraProjection> Camera<P> {
     /// }
     /// ```
     pub fn project(&self, point: Point<WorldSpace>) -> ClipPosition {
-        self.view_projection * point
+        self.projection()
+            .project_after(self.view, self.view_projection, point)
     }
 }
