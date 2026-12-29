@@ -1,7 +1,12 @@
-//! Internal stages of the software renderer.
+//! Viewport configuration and software rendering stages.
 
 #[cfg_attr(
     not(test),
     expect(dead_code, reason = "The draw pipeline will call the clippers")
 )]
 mod clip;
+mod error;
+mod viewport;
+
+pub use error::ViewportError;
+pub use viewport::Viewport;
