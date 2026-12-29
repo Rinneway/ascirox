@@ -14,6 +14,11 @@ mod framebuffer;
 mod glyph;
 #[cfg_attr(
     not(test),
+    expect(dead_code, reason = "The wireframe pass will rasterize clipped edges")
+)]
+mod line;
+#[cfg_attr(
+    not(test),
     expect(
         dead_code,
         reason = "The draw pipeline will normalize clipped vertices"
@@ -22,7 +27,10 @@ mod glyph;
 mod ndc;
 #[cfg_attr(
     not(test),
-    expect(dead_code, reason = "The rasterizers will consume screen coordinates")
+    expect(
+        dead_code,
+        reason = "The draw pipeline will map vertices to the screen"
+    )
 )]
 mod screen;
 mod viewport;

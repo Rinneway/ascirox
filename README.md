@@ -192,6 +192,19 @@ fragment wins. Equal depths keep the first glyph, and a space occludes
 farther fragments just like any other glyph. Clearing resets every depth
 to positive infinity so a fragment on the far plane can still be drawn.
 
+The internal line rasterizer takes one clipped mesh edge at a time. It
+keeps fractional screen coordinates until it selects a cell, interpolates
+depth in screen space and samples both endpoints. Points on the right or
+bottom boundary fall in the last column or row. Reversing an edge preserves
+its coverage and depth.
+
+To preview a wireframe triangle before and after its tip crosses the top
+of the grid, run the test from Bash or PowerShell.
+
+```sh
+cargo +stable test --locked --lib projected_wireframe -- --nocapture
+```
+
 ## Build an indexed mesh
 
 `Mesh` owns local positions and triangles in separate buffers. Each
