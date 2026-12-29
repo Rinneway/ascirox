@@ -1,0 +1,120 @@
+//! Clip homogeneous positions before perspective division.
+
+use crate::math::{ClipPosition, Vec4};
+
+#[cfg(test)]
+mod tests;
+
+type Vertex = [f64; 4];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ClipError {
+    NonFiniteInput { vertex: usize },
+}
+
+#[derive(Clone, Copy)]
+enum ClipPlane {
+    Near,
+    Far,
+    Left,
+    Right,
+    Bottom,
+    Top,
+}
+
+// Clip depth first so that w >= z >= 0 before testing the sides.
+const PLANES: [ClipPlane; 6] = [
+    ClipPlane::Near,
+    ClipPlane::Far,
+    ClipPlane::Left,
+    ClipPlane::Right,
+    ClipPlane::Bottom,
+    ClipPlane::Top,
+];
+
+impl ClipPlane {
+    fn evaluate(self, [x, y, z, w]: Vertex) -> f64 {
+        match self {
+            Self::Near => z,
+            Self::Far => w - z,
+            Self::Left => w + x,
+            Self::Right => w - x,
+            Self::Bottom => w + y,
+            Self::Top => w - y,
+        }
+    }
+
+    fn intersection(self, a: Vertex, b: Vertex, da: f64, db: f64) -> Vertex {
+        if da == 0.0 {
+            return a;
+        }
+        if db == 0.0 {
+            return b;
+        }
+        // Reversing a shared edge negates both numerator and denominator.
+        let mut p: Vertex = std::array::from_fn(|i| {
+            let numerator = if a[i].is_sign_positive() == b[i].is_sign_positive() {
+                db * a[i] - da * b[i]
+            } else {
+                // Large opposite coordinates can cancel after w was rounded
+                // away in d. Use linearity: d(b) * a_i - d(a) * b_i =
+                // d(b * a_i - a * b_i), preserving the contribution of w.
+                self.evaluate(std::array::from_fn(|j| b[j] * a[i] - a[j] * b[i]))
+            };
+            numerator / (db - da)
+        });
+        // Enforce the active plane exactly, even after cancellation.
+        match self {
+            Self::Near => p[2] = 0.0,
+            Self::Far => p[2] = p[3],
+            Self::Left => p[0] = -p[3],
+            Self::Right => p[0] = p[3],
+            Self::Bottom => p[1] = -p[3],
+            Self::Top => p[1] = p[3],
+        }
+        p
+    }
+}
+
+fn widen<const N: usize>(positions: [ClipPosition; N]) -> Result<[Vertex; N], ClipError> {
+    let vertices = positions.map(|p| {
+        let Vec4 { x, y, z, w } = p.to_vec4();
+        [x, y, z, w].map(f64::from)
+    });
+    if let Some(vertex) = vertices
+        .iter()
+        .position(|v| v.iter().any(|c| !c.is_finite()))
+    {
+        return Err(ClipError::NonFiniteInput { vertex });
+    }
+    Ok(vertices)
+}
+
+fn projectable(vertex: Vertex) -> Option<ClipPosition> {
+    let [x, y, z, w] = vertex.map(|c| c as f32);
+    // The origin satisfies all six inequalities but has no perspective image.
+    (w > 0.0).then_some(ClipPosition::new(Vec4::new(x, y, z, w)))
+}
+
+/// Clips an original wireframe edge in endpoint order. A point contact
+/// yields two equal endpoints. A segment with no projectable point is empty.
+pub(super) fn clip_segment(
+    positions: [ClipPosition; 2],
+) -> Result<Option<[ClipPosition; 2]>, ClipError> {
+    let [mut a, mut b] = widen(positions)?;
+    for plane in PLANES {
+        let da = plane.evaluate(a);
+        let db = plane.evaluate(b);
+        match (da >= 0.0, db >= 0.0) {
+            (true, true) => continue,
+            (false, false) => return Ok(None),
+            (false, true) => a = plane.intersection(a, b, da, db),
+            (true, false) => b = plane.intersection(a, b, da, db),
+        }
+    }
+    Ok(match (projectable(a), projectable(b)) {
+        (Some(a), Some(b)) => Some([a, b]),
+        (Some(p), None) | (None, Some(p)) => Some([p, p]),
+        (None, None) => None,
+    })
+}
