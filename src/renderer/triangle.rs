@@ -18,7 +18,8 @@ struct Edge {
 
 impl Edge {
     fn new(start: ScreenPosition, end: ScreenPosition) -> Self {
-        let [x0, y0, x1, y1] = [start.x(), start.y(), end.x(), end.y()].map(f64::from);
+        let [x0, y0] = start.offset();
+        let [x1, y1] = end.offset();
         let dx = x1 - x0;
         let dy = y1 - y0;
         Self {
@@ -40,8 +41,7 @@ impl Edge {
 }
 
 /// All indices whose centers lie in the closed interval spanned by the vertices.
-fn sample_range(coords: [f32; 3], limit: usize) -> Range<usize> {
-    let [a, b, c] = coords.map(f64::from);
+fn sample_range([a, b, c]: [f64; 3], limit: usize) -> Range<usize> {
     let start = (a.min(b).min(c) - 0.5).ceil() as usize;
     let end = (a.max(b).max(c) + 0.5).floor() as usize;
     start.min(limit)..end.min(limit)
@@ -54,7 +54,8 @@ pub(super) fn rasterize_triangle(
     glyph: Glyph,
 ) {
     let [a, b, c] = vertices;
-    let area = Edge::new(a, b).evaluate(f64::from(c.x()), f64::from(c.y()));
+    let [x, y] = c.offset();
+    let area = Edge::new(a, b).evaluate(x, y);
     if area == 0.0 {
         return;
     }
@@ -64,8 +65,8 @@ pub(super) fn rasterize_triangle(
     let area = area.abs();
 
     let grid = buffer.viewport();
-    let columns = sample_range(vertices.map(ScreenPosition::x), grid.width());
-    let rows = sample_range(vertices.map(ScreenPosition::y), grid.height());
+    let columns = sample_range(vertices.map(|p| p.x(grid)), grid.width());
+    let rows = sample_range(vertices.map(|p| p.y(grid)), grid.height());
     if columns.is_empty() || rows.is_empty() {
         return;
     }
@@ -77,9 +78,9 @@ pub(super) fn rasterize_triangle(
     let ab = Edge::new(a, b);
     let [za, zb, zc] = vertices.map(|p| f64::from(p.depth()));
     for row in rows {
-        let y = row as f64 + 0.5;
+        let y = row as f64 + 0.5 - grid.height() as f64 * 0.5;
         for column in columns.clone() {
-            let x = column as f64 + 0.5;
+            let x = column as f64 + 0.5 - grid.width() as f64 * 0.5;
             let wa = bc.evaluate(x, y);
             let wb = ca.evaluate(x, y);
             let wc = ab.evaluate(x, y);

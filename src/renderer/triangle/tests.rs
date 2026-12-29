@@ -6,7 +6,7 @@ use crate::renderer::test_support::{point, rows};
 fn sample_bounds_include_centers_and_stop_at_the_grid_limit() {
     assert_eq!(sample_range([1.5, 3.5, 2.0], 5), 1..4);
     assert_eq!(
-        sample_range([1.5_f32.next_up(), 3.5_f32.next_down(), 2.0], 5),
+        sample_range([1.5_f64.next_up(), 3.5_f64.next_down(), 2.0], 5),
         2..3
     );
     assert_eq!(sample_range([0.0, 0.25, 0.4], 5), 0..0);
@@ -26,12 +26,13 @@ fn reversed_edges_agree_on_the_boundary_and_assign_it_to_one_side() {
     ] {
         let forward = Edge::new(a, b);
         let reverse = Edge::new(b, a);
-        assert_eq!(forward.evaluate(1.5, 1.5), 0.0);
+        // The viewport center is (2, 2) in top-left coordinates.
+        assert_eq!(forward.evaluate(-0.5, -0.5), 0.0);
         assert_eq!(forward.accepts(0.0), inclusive);
         assert_eq!(reverse.accepts(0.0), !inclusive);
         for (x, y) in [(0.5, 1.5), (1.5, 1.5), (2.5, 0.5)] {
-            let left = forward.evaluate(x, y);
-            let right = reverse.evaluate(x, y);
+            let left = forward.evaluate(x - 2.0, y - 2.0);
+            let right = reverse.evaluate(x - 2.0, y - 2.0);
             assert_eq!(left, -right);
             assert_ne!(forward.accepts(left), reverse.accepts(right));
         }
