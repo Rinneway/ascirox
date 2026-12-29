@@ -4,6 +4,9 @@ version = "0.2.0"
 edition = "2024"
 description = "A software 3D renderer for ASCII wireframes and filled meshes"
 repository = "https://github.com/Rinneway/ascirox"
+readme = "README.md"
+keywords = ["ascii", "terminal", "3d", "renderer", "rasterizer"]
+categories = ["graphics", "rendering"]
 license = "zlib-acknowledgement"
 include = ["/src/**", "/tests/**", "/examples/**", "/README.md", "/LICENSE", "/Cargo.lock"]
 
