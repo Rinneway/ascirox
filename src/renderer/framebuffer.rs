@@ -2,6 +2,14 @@ use std::alloc::Layout;
 
 use super::{Glyph, Viewport};
 
+#[cfg(test)]
+mod tests;
+
+// Framebuffer::new checks that width * height fits before any cell is accessed.
+fn cell_index(viewport: &Viewport, x: usize, y: usize) -> Option<usize> {
+    (x < viewport.width() && y < viewport.height()).then(|| y * viewport.width() + x)
+}
+
 /// A read-only view of a frame, with the origin at the top left.
 ///
 /// Copies share the same cells. To keep the contents after the buffer is
@@ -44,10 +52,8 @@ impl<'a> Frame<'a> {
 
     /// Returns the glyph at column `x` and row `y`, or `None` outside the grid.
     pub fn get(&self, x: usize, y: usize) -> Option<Glyph> {
-        if x >= self.width() || y >= self.height() {
-            return None;
-        }
-        Some(self.glyphs[y * self.width() + x])
+        let index = cell_index(&self.viewport, x, y)?;
+        Some(self.glyphs[index])
     }
 
     /// Borrows all cells in row-major order without line separators.
@@ -105,94 +111,25 @@ impl Framebuffer {
         self.depths.fill(f32::INFINITY);
     }
 
+    /// Returns true if the fragment replaces both the glyph and depth.
+    /// Depth must be in `[0, 1]`. The first fragment wins ties, even for spaces.
+    pub(super) fn write_fragment(&mut self, x: usize, y: usize, depth: f32, glyph: Glyph) -> bool {
+        let Some(index) = cell_index(&self.viewport, x, y) else {
+            return false;
+        };
+        if (0.0..=1.0).contains(&depth) && depth < self.depths[index] {
+            self.depths[index] = depth;
+            self.glyphs[index] = glyph;
+            true
+        } else {
+            false
+        }
+    }
+
     pub(super) fn frame(&self) -> Frame<'_> {
         Frame {
             viewport: self.viewport,
             glyphs: &self.glyphs,
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_single_cell_starts_blank_and_beyond_the_far_plane() {
-        let viewport = Viewport::with_cell_aspect(1, 1, 0.625).unwrap();
-        let buffer = Framebuffer::new(viewport).unwrap();
-        let frame = buffer.frame();
-        assert_eq!(frame.viewport(), viewport);
-        assert_eq!((frame.width(), frame.height()), (1, 1));
-        assert_eq!(frame.get(0, 0), Some(Glyph::SPACE));
-        assert_eq!(frame.glyphs(), &[Glyph::SPACE]);
-        assert_eq!(frame.rows().len(), 1);
-        assert_eq!(buffer.depths, [f32::INFINITY]);
-    }
-
-    #[test]
-    fn rows_and_coordinates_use_the_same_top_left_origin() {
-        let mut buffer = Framebuffer::new(Viewport::new(3, 2).unwrap()).unwrap();
-        let cells = (*b"ABCDEF").map(|byte| Glyph::new(byte).unwrap());
-        buffer.glyphs.copy_from_slice(&cells);
-        let frame = buffer.frame();
-        assert_eq!(frame.glyphs(), &cells);
-        assert_eq!(frame.rows().len(), 2);
-        assert!(frame.rows().eq([&cells[..3], &cells[3..]]));
-        assert_eq!(frame.get(2, 0), Some(cells[2]));
-        assert_eq!(frame.get(0, 1), Some(cells[3]));
-        assert_eq!(frame.get(2, 1), Some(cells[5]));
-    }
-
-    #[test]
-    fn invalid_coordinates_never_wrap_to_another_row_or_overflow() {
-        let buffer = Framebuffer::new(Viewport::new(3, 2).unwrap()).unwrap();
-        let frame = buffer.frame();
-        for (x, y) in [(3, 0), (0, 2), (usize::MAX, 1), (1, usize::MAX)] {
-            assert_eq!(frame.get(x, y), None);
-        }
-    }
-
-    #[test]
-    fn rows_borrow_the_original_storage_even_after_the_view_goes_out_of_scope() {
-        let buffer = Framebuffer::new(Viewport::new(3, 2).unwrap()).unwrap();
-        let mut rows = {
-            let frame = buffer.frame();
-            let copy = frame;
-            assert!(std::ptr::eq(copy.glyphs(), buffer.glyphs.as_slice()));
-            frame.rows()
-        };
-        assert!(std::ptr::eq(rows.next().unwrap(), &buffer.glyphs[..3]));
-        assert!(std::ptr::eq(rows.next().unwrap(), &buffer.glyphs[3..]));
-        assert_eq!(rows.next(), None);
-    }
-
-    #[test]
-    fn clearing_reuses_both_arrays_and_resets_every_cell() {
-        let mut buffer = Framebuffer::new(Viewport::new(3, 2).unwrap()).unwrap();
-        let glyphs = (buffer.glyphs.as_ptr(), buffer.glyphs.capacity());
-        let depths = (buffer.depths.as_ptr(), buffer.depths.capacity());
-        for background in [Glyph::new(b'.').unwrap(), Glyph::SPACE] {
-            buffer
-                .depths
-                .copy_from_slice(&[0.0, 0.2, 0.4, 0.6, 0.8, 1.0]);
-            buffer.clear(background);
-            assert_eq!(buffer.frame().glyphs(), &[background; 6]);
-            assert_eq!(buffer.depths, [f32::INFINITY; 6]);
-            assert_eq!((buffer.glyphs.as_ptr(), buffer.glyphs.capacity()), glyphs);
-            assert_eq!((buffer.depths.as_ptr(), buffer.depths.capacity()), depths);
-        }
-    }
-
-    #[test]
-    fn cell_count_and_depth_byte_overflow_are_rejected_before_allocation() {
-        let too_many_depths = isize::MAX as usize / size_of::<f32>() + 1;
-        for (width, height) in [(usize::MAX, 2), (too_many_depths, 1)] {
-            let viewport = Viewport::new(width, height).unwrap();
-            assert_eq!(
-                Framebuffer::new(viewport).err(),
-                Some(FramebufferError::SizeOverflow)
-            );
         }
     }
 }
