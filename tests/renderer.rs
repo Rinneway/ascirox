@@ -123,6 +123,31 @@ fn an_edge_on_face_has_no_fill_even_when_its_screen_coordinates_round() {
 }
 
 #[test]
+fn subcell_faces_cover_the_center_without_rounding_to_a_point() {
+    let mark = Glyph::new(b'#').unwrap();
+    for size in [1, 9, 81] {
+        let mut renderer = Renderer::new(Viewport::new(size, size).unwrap()).unwrap();
+        for radius in [1e-8, f32::MIN_POSITIVE] {
+            let mesh = Mesh::new(
+                vec![
+                    Point3::new(-radius, -radius, 0.5),
+                    Point3::new(radius, -radius, 0.5),
+                    Point3::new(0.0, radius, 0.5),
+                ],
+                vec![Triangle::new([0, 1, 2]).unwrap()],
+            )
+            .unwrap();
+            let mut pass = renderer.begin_frame(&camera(0.0), Glyph::SPACE);
+            pass.draw_mesh(&mesh, &model(0.0, 0.0), RenderMode::Solid, mark)
+                .unwrap();
+            let frame = pass.finish().unwrap();
+            assert_eq!(frame.get(size / 2, size / 2), Some(mark));
+            assert_eq!(frame.glyphs().iter().filter(|&&g| g == mark).count(), 1);
+        }
+    }
+}
+
+#[test]
 fn mixed_modes_and_repeated_instances_share_depth_in_both_draw_orders() {
     let mut renderer = Renderer::new(Viewport::new(8, 8).unwrap()).unwrap();
     let mesh = square();

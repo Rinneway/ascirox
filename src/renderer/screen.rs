@@ -1,23 +1,27 @@
-//! Continuous coordinates in a grid whose origin is the top left corner.
+//! Continuous cell coordinates with positive Y pointing down.
 
 use super::{Viewport, ndc::NdcPosition};
 
-/// The last cell has its center at (width - 0.5, height - 0.5).
-/// Positions on the right or bottom edge are valid geometric boundaries.
+/// Keep offsets from the viewport center. Adding half the grid size too
+/// early can collapse a small triangle covering the central sample.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct ScreenPosition {
-    x: f32,
-    y: f32,
+    dx: f64,
+    dy: f64,
     depth: f32,
 }
 
 impl ScreenPosition {
-    pub(super) const fn x(self) -> f32 {
-        self.x
+    pub(super) const fn offset(self) -> [f64; 2] {
+        [self.dx, self.dy]
     }
 
-    pub(super) const fn y(self) -> f32 {
-        self.y
+    pub(super) fn x(self, grid: Viewport) -> f64 {
+        self.dx + grid.width() as f64 * 0.5
+    }
+
+    pub(super) fn y(self, grid: Viewport) -> f64 {
+        self.dy + grid.height() as f64 * 0.5
     }
 
     pub(super) const fn depth(self) -> f32 {
@@ -31,8 +35,8 @@ impl Viewport {
     pub(super) fn to_screen(self, position: NdcPosition) -> ScreenPosition {
         let [x, y, depth] = position.to_array();
         ScreenPosition {
-            x: ((1.0 + f64::from(x)) * 0.5 * self.width() as f64) as f32,
-            y: ((1.0 - f64::from(y)) * 0.5 * self.height() as f64) as f32,
+            dx: f64::from(x) * 0.5 * self.width() as f64,
+            dy: -f64::from(y) * 0.5 * self.height() as f64,
             depth,
         }
     }
@@ -63,7 +67,10 @@ mod tests {
             for (y, expected_y) in [(1.0, 0.0), (-1.0, 40.0)] {
                 let clip = ClipPosition::new(Vec4::new(x, y, 0.25, 1.0));
                 let point = screen(viewport, clip);
-                assert_eq!((point.x(), point.y()), (expected_x, expected_y));
+                assert_eq!(
+                    (point.x(viewport), point.y(viewport)),
+                    (expected_x, expected_y)
+                );
                 assert_eq!(point.depth(), 0.25);
             }
         }
@@ -73,9 +80,10 @@ mod tests {
     fn odd_dimensions_keep_half_cell_centers() {
         let center = ClipPosition::new(Vec4::new(0.0, 0.0, 0.5, 1.0));
         for (width, height) in [(1, 1), (81, 25), (120, 40)] {
-            let point = screen(Viewport::new(width, height).unwrap(), center);
-            assert_eq!(point.x(), width as f32 * 0.5);
-            assert_eq!(point.y(), height as f32 * 0.5);
+            let grid = Viewport::new(width, height).unwrap();
+            let point = screen(grid, center);
+            assert_eq!(point.x(grid), width as f64 * 0.5);
+            assert_eq!(point.y(grid), height as f64 * 0.5);
         }
     }
 
@@ -85,7 +93,10 @@ mod tests {
         for cell_aspect in [0.5, 1.0, 2.0] {
             let grid = Viewport::with_cell_aspect(121, 41, cell_aspect).unwrap();
             let point = screen(grid, clip);
-            assert_eq!((point.x(), point.y(), point.depth()), (90.75, 15.375, 0.75));
+            assert_eq!(
+                (point.x(grid), point.y(grid), point.depth()),
+                (90.75, 15.375, 0.75)
+            );
         }
     }
 
@@ -99,11 +110,11 @@ mod tests {
         let center = at(0.0, 0.0, -2.0);
         let near = at(1.0, 1.0, -2.0);
         let far = at(1.0, 1.0, -4.0);
-        let dx = near.x() - center.x();
-        let dy = center.y() - near.y();
-        assert!((dx * grid.cell_aspect() - dy).abs() < 1e-5);
+        let dx = near.x(grid) - center.x(grid);
+        let dy = center.y(grid) - near.y(grid);
+        assert!((dx * f64::from(grid.cell_aspect()) - dy).abs() < 1e-5);
         assert!((dx - 20.0).abs() < 1e-5);
-        assert!((far.x() - center.x() - dx * 0.5).abs() < 1e-5);
+        assert!((far.x(grid) - center.x(grid) - dx * 0.5).abs() < 1e-5);
         assert_eq!((near.depth(), far.depth()), (0.625, 0.9375));
     }
 
@@ -122,7 +133,7 @@ mod tests {
             let segment = zs.map(|z| camera.project(Point::new(0.0, 0.0, z)));
             let [near, far] = clip_segment(segment).unwrap().unwrap().map(|clip| {
                 let point = screen(grid, clip);
-                assert_eq!((point.x(), point.y()), (1.5, 1.5));
+                assert_eq!((point.x(grid), point.y(grid)), (1.5, 1.5));
                 point.depth()
             });
             assert_eq!([near, far], expected);
@@ -168,12 +179,13 @@ mod tests {
             (bottom_left, 30.0, 30.0, 1.0),
             (bottom_right, 90.0, 30.0, 1.0),
         ] {
-            assert!((point.x() - x).abs() < 1e-5, "{point:?}");
-            assert!((point.y() - y).abs() < 1e-5, "{point:?}");
+            assert!((point.x(grid) - x).abs() < 1e-5, "{point:?}");
+            assert!((point.y(grid) - y).abs() < 1e-5, "{point:?}");
             assert_eq!(point.depth(), depth);
         }
 
-        // The clipped face spans depth 0 to 1 from row boundary 20 to 30.
+        // The f32 field of view is close to pi/2. Use the actual projected
+        // rows for the 0 and 1 depths rather than rounding them to integers.
         // Check a strip across both triangles, including their shared diagonal.
         let mut buffer = Framebuffer::new(grid).unwrap();
         let mark = Glyph::new(b'#').unwrap();
@@ -181,7 +193,8 @@ mod tests {
             rasterize_triangle(&mut buffer, face.map(map), mark);
         }
         for y in 20..30 {
-            let depth = ((y - 20) as f32 + 0.5) / 10.0;
+            let depth =
+                ((y as f64 + 0.5 - left.y(grid)) / (bottom_left.y(grid) - left.y(grid))) as f32;
             for x in 40..80 {
                 assert_eq!(buffer.frame().get(x, y), Some(mark));
                 assert!(!buffer.write_fragment(x, y, depth, Glyph::SPACE));

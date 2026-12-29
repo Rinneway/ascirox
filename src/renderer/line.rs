@@ -19,7 +19,8 @@ pub(super) fn rasterize_line(
         buffer.write_fragment(column, row, depth as f32, glyph);
     };
 
-    let [[x0, y0, z0], [x1, y1, z1]] = endpoints.map(|p| [p.x(), p.y(), p.depth()].map(f64::from));
+    let [[x0, y0, z0], [x1, y1, z1]] =
+        endpoints.map(|p| [p.x(grid), p.y(grid), f64::from(p.depth())]);
     let steps = (x1 - x0).abs().max((y1 - y0).abs()).ceil() as usize;
     if steps == 0 {
         plot(x0, y0, z0.min(z1));
