@@ -1,24 +1,6 @@
 use super::*;
-use crate::math::{ClipPosition, Vec4};
-use crate::renderer::{Viewport, ndc::NdcPosition};
-
-fn point(grid: Viewport, x: f32, y: f32, depth: f32) -> ScreenPosition {
-    let clip = ClipPosition::new(Vec4::new(
-        2.0 * x / grid.width() as f32 - 1.0,
-        1.0 - 2.0 * y / grid.height() as f32,
-        depth,
-        1.0,
-    ));
-    grid.to_screen(NdcPosition::try_from(clip).unwrap())
-}
-
-fn rows(buffer: &Framebuffer) -> Vec<String> {
-    buffer
-        .frame()
-        .rows()
-        .map(|row| row.iter().map(|g| g.as_char()).collect())
-        .collect()
-}
+use crate::renderer::Viewport;
+use crate::renderer::test_support::{point, rows};
 
 #[test]
 fn half_a_cell_changes_coverage_even_when_endpoint_cells_match() {

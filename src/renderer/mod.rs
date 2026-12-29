@@ -33,6 +33,13 @@ mod ndc;
     )
 )]
 mod screen;
+#[cfg(test)]
+mod test_support;
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "The solid pass will rasterize clipped triangles")
+)]
+mod triangle;
 mod viewport;
 
 pub use error::{GlyphError, ViewportError};
