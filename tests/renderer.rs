@@ -1,0 +1,172 @@
+use std::f32::consts::FRAC_PI_2;
+
+use ascirox::camera::{Camera, CameraProjection, Perspective};
+use ascirox::math::{
+    Direction, LocalSpace, Mat4, Point, Point3, Projection, Transform, UnitQuat, WorldSpace,
+};
+use ascirox::mesh::{Mesh, Triangle};
+use ascirox::renderer::{Glyph, RenderError, RenderMode, Renderer, Viewport};
+
+// Keep coordinates exact for cell and depth assertions. The lens need not be Copy.
+struct IdentityLens;
+
+impl CameraProjection for IdentityLens {
+    fn projection(&self) -> Projection {
+        Projection::try_from_mat4(Mat4::IDENTITY).unwrap()
+    }
+}
+
+fn camera(x: f32) -> Camera<IdentityLens> {
+    Camera::from_pose(Point::new(x, 0.0, 0.0), UnitQuat::IDENTITY, IdentityLens).unwrap()
+}
+
+fn model(x: f32, depth: f32) -> Transform<LocalSpace, WorldSpace> {
+    Transform::translation(Direction::new(x, 0.0, depth)).unwrap()
+}
+
+fn square() -> Mesh {
+    Mesh::new(
+        vec![
+            Point3::new(-0.5, -0.5, 0.0),
+            Point3::new(0.5, -0.5, 0.0),
+            Point3::new(0.5, 0.5, 0.0),
+            Point3::new(-0.5, 0.5, 0.0),
+        ],
+        vec![
+            Triangle::new([0, 1, 2]).unwrap(),
+            Triangle::new([0, 2, 3]).unwrap(),
+        ],
+    )
+    .unwrap()
+}
+
+#[test]
+fn mixed_modes_and_repeated_instances_share_depth_in_both_draw_orders() {
+    let mut renderer = Renderer::new(Viewport::new(8, 8).unwrap()).unwrap();
+    let mesh = square();
+    let solid = (
+        model(-0.25, 0.25),
+        RenderMode::Solid,
+        Glyph::new(b'#').unwrap(),
+    );
+    let wire = (
+        model(0.25, 0.75),
+        RenderMode::Wireframe,
+        Glyph::new(b'+').unwrap(),
+    );
+    let mut draw = |objects| {
+        let mut pass = renderer.begin_frame(&camera(0.0), Glyph::SPACE);
+        for (transform, mode, glyph) in objects {
+            pass.draw_mesh(&mesh, &transform, mode, glyph).unwrap();
+        }
+        let frame = pass.finish().unwrap();
+        assert_eq!(frame.get(3, 2), Some(solid.2));
+        assert_eq!(frame.get(6, 2), Some(wire.2));
+        assert_eq!(frame.get(6, 4), Some(Glyph::SPACE));
+        frame.glyphs().to_vec()
+    };
+    assert_eq!(draw([solid, wire]), draw([wire, solid]));
+}
+
+#[test]
+fn ties_keep_the_first_draw_and_the_next_pass_resets_both_buffers() {
+    let mut renderer = Renderer::new(Viewport::new(8, 8).unwrap()).unwrap();
+    let first = Glyph::new(b'A').unwrap();
+    let second = Glyph::new(b'B').unwrap();
+    let mesh = square();
+    let mut pass = renderer.begin_frame(&camera(0.0), Glyph::SPACE);
+    for mark in [first, second] {
+        pass.draw_mesh(&mesh, &model(0.0, 0.0), RenderMode::Solid, mark)
+            .unwrap();
+    }
+    let snapshot = pass.finish().unwrap().glyphs().to_vec();
+    let mut pass = renderer.begin_frame(&camera(0.5), Glyph::SPACE);
+    pass.draw_mesh(&mesh, &model(0.0, 1.0), RenderMode::Solid, second)
+        .unwrap();
+    let frame = pass.finish().unwrap();
+    assert_eq!(snapshot[3 * 8 + 3], first);
+    assert_eq!(frame.get(3, 3), Some(second));
+    assert_eq!(frame.get(0, 3), Some(second));
+    assert_eq!(frame.get(5, 3), Some(Glyph::SPACE));
+}
+
+#[test]
+fn empty_clipped_and_zero_area_faces_are_successful_no_ops() {
+    let mut renderer = Renderer::new(Viewport::new(6, 4).unwrap()).unwrap();
+    let mesh = square();
+    let empty = Mesh::new(Vec::new(), Vec::new()).unwrap();
+    let background = Glyph::new(b'.').unwrap();
+    let mut pass = renderer.begin_frame(&camera(0.0), background);
+    for mode in [RenderMode::Wireframe, RenderMode::Solid] {
+        pass.draw_mesh(&empty, &model(0.0, 0.5), mode, Glyph::SPACE)
+            .unwrap();
+        pass.draw_mesh(&mesh, &model(3.0, 0.5), mode, Glyph::SPACE)
+            .unwrap();
+    }
+    let collapsed = Transform::uniform_scale(0.0).unwrap();
+    pass.draw_mesh(&mesh, &collapsed, RenderMode::Solid, Glyph::SPACE)
+        .unwrap();
+    assert_eq!(pass.finish().unwrap().glyphs(), &[background; 24]);
+}
+
+#[test]
+fn resize_changes_the_grid_only_on_success_and_a_dropped_pass_leaves_no_trace() {
+    let grid = Viewport::new(3, 3).unwrap();
+    let mut renderer = Renderer::new(grid).unwrap();
+    let mark = Glyph::new(b'@').unwrap();
+    {
+        let mut pass = renderer.begin_frame(&camera(0.0), mark);
+        pass.draw_mesh(&square(), &model(0.0, 0.0), RenderMode::Solid, mark)
+            .unwrap();
+    }
+    let oversized = Viewport::new(usize::MAX, 2).unwrap();
+    assert_eq!(
+        Renderer::new(oversized).err(),
+        Some(RenderError::SizeOverflow)
+    );
+    assert_eq!(renderer.resize(oversized), Err(RenderError::SizeOverflow));
+    assert_eq!(renderer.viewport(), grid);
+    assert_eq!(
+        renderer
+            .begin_frame(&camera(0.0), Glyph::SPACE)
+            .finish()
+            .unwrap()
+            .glyphs(),
+        &[Glyph::SPACE; 9]
+    );
+    let resized = Viewport::with_cell_aspect(5, 2, 0.75).unwrap();
+    renderer.resize(resized).unwrap();
+    let frame = renderer.begin_frame(&camera(0.0), mark).finish().unwrap();
+    assert_eq!(frame.viewport(), resized);
+    assert_eq!(frame.rows().len(), 2);
+    assert_eq!(frame.glyphs(), &[mark; 10]);
+}
+
+#[test]
+fn overflowing_matrix_invalidates_only_the_active_pass() {
+    let grid = Viewport::new(8, 8).unwrap();
+    let lens = Perspective::new(FRAC_PI_2, grid.aspect_ratio(), 1.0, 2.0).unwrap();
+    let perspective =
+        Camera::from_pose(Point::new(0.0, 0.0, 0.0), UnitQuat::IDENTITY, lens).unwrap();
+    let mut renderer = Renderer::new(grid).unwrap();
+    let mesh = square();
+    let mark = Glyph::new(b'#').unwrap();
+    let valid = model(0.0, -1.5);
+    let huge = Transform::uniform_scale(f32::MAX).unwrap();
+    let mut pass = renderer.begin_frame(&perspective, Glyph::SPACE);
+    pass.draw_mesh(&mesh, &valid, RenderMode::Solid, mark)
+        .unwrap();
+    assert_eq!(
+        pass.draw_mesh(&mesh, &huge, RenderMode::Solid, mark),
+        Err(RenderError::NonFiniteTransform)
+    );
+    assert_eq!(
+        pass.draw_mesh(&mesh, &valid, RenderMode::Wireframe, mark),
+        Err(RenderError::NonFiniteTransform)
+    );
+    assert_eq!(pass.finish().unwrap_err(), RenderError::NonFiniteTransform);
+    let mut next = renderer.begin_frame(&perspective, Glyph::SPACE);
+    next.draw_mesh(&mesh, &valid, RenderMode::Solid, mark)
+        .unwrap();
+    assert_eq!(next.finish().unwrap().get(4, 4), Some(mark));
+}
