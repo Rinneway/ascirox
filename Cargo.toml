@@ -5,6 +5,6 @@ edition = "2024"
 description = "3D geometry for terminal rendering"
 repository = "https://github.com/Rinneway/ascirox"
 license = "zlib-acknowledgement"
-include = ["/src/**", "/tests/**", "/README.md", "/LICENSE", "/Cargo.lock"]
+include = ["/src/**", "/tests/**", "/examples/**", "/README.md", "/LICENSE", "/Cargo.lock"]
 
 [dependencies]

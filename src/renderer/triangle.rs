@@ -63,7 +63,7 @@ pub(super) fn rasterize_triangle(
     }
     let area = area.abs();
 
-    let grid = buffer.frame().viewport();
+    let grid = buffer.viewport();
     let columns = sample_range(vertices.map(ScreenPosition::x), grid.width());
     let rows = sample_range(vertices.map(ScreenPosition::y), grid.height());
     if columns.is_empty() || rows.is_empty() {

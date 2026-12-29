@@ -1,12 +1,73 @@
 # Ascirox
 
-Ascirox is a Rust library for building a terminal 3D renderer. Version 0.1.0
-transforms indexed meshes from local coordinates to homogeneous clip space.
-Clipping, rasterization and terminal output are outside this release.
+Ascirox is a Rust library for rendering 3D meshes into ASCII cells. The
+development branch supports wireframes, filled triangles and depth testing.
+The published 0.1.0 release covers geometry through homogeneous clip space.
 
 The library has no external dependencies. It stores coordinates as `f32`
 and uses `f64` for intermediate calculations such as dot products and
 surface normals.
+
+## Render a frame
+
+From the repository root, run the three-cube example in Bash or PowerShell.
+It draws one square mesh with different transforms and glyphs, then prints
+a single 76 by 24 frame. Use a monospaced terminal at least 76 columns wide.
+
+```sh
+cargo +stable run --locked --example scene
+```
+
+Create a renderer once. Start each frame with a camera and a background.
+Every mesh drawn during that pass shares the same camera and depth buffer.
+
+```rust
+use ascirox::camera::{Camera, Perspective};
+use ascirox::math::{Direction, Point, Point3, Transform, UnitQuat};
+use ascirox::mesh::{Mesh, Triangle};
+use ascirox::renderer::{Glyph, RenderMode, Renderer, Viewport};
+use std::f32::consts::FRAC_PI_2;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let grid = Viewport::new(32, 12)?;
+    let lens = Perspective::new(FRAC_PI_2, grid.aspect_ratio(), 0.1, 50.0)?;
+    let camera = Camera::from_pose(Point::new(0.0, 0.0, 0.0), UnitQuat::IDENTITY, lens)?;
+    let mesh = Mesh::new(
+        vec![
+            Point3::new(0.0, 1.0, 0.0),
+            Point3::new(-1.0, -1.0, 0.0),
+            Point3::new(1.0, -1.0, 0.0),
+        ],
+        vec![Triangle::new([0, 1, 2])?],
+    )?;
+    let near = Transform::translation(Direction::new(-0.5, 0.0, -2.0)).unwrap();
+    let far = Transform::translation(Direction::new(0.5, 0.0, -3.0)).unwrap();
+    let mut renderer = Renderer::new(grid)?;
+    let mut pass = renderer.begin_frame(&camera, Glyph::SPACE);
+    pass.draw_mesh(&mesh, &near, RenderMode::Solid, Glyph::new(b'#')?)?;
+    pass.draw_mesh(&mesh, &far, RenderMode::Wireframe, Glyph::new(b'+')?)?;
+    let frame = pass.finish()?;
+    for row in frame.rows() {
+        println!("{}", row.iter().map(|g| g.as_char()).collect::<String>());
+    }
+    Ok(())
+}
+```
+
+`begin_frame` clears the cells and depth buffer and copies the camera's
+view-projection matrix. Each draw borrows its mesh and model transform.
+The renderer reuses space for projected vertices across objects and frames.
+`Wireframe` tests only the original edges against the depth buffer. The
+empty interior of a wireframe does not hide geometry behind it.
+
+`finish` consumes the pass. On success it returns a read-only `Frame`
+borrowing the cells. Finish reading it before starting another pass or
+resizing the renderer. If a draw fails, the remaining draws and `finish`
+return the first `RenderError`. Start another frame to recover. Dropping
+an unfinished pass discards its output.
+
+`renderer.resize(new_grid)` preserves the old grid if allocation fails.
+Rebuild the camera projection when the grid's physical aspect ratio changes.
 
 ## Points and displacements
 
@@ -166,7 +227,6 @@ size or font metrics requires a new viewport and projection.
 
 ## Read an ASCII frame
 
-The development branch defines `Glyph` and `Frame` for the upcoming renderer.
 A glyph holds one printable ASCII character, including space. A frame borrows
 the cells in row-major order. The first row starts at the top left.
 
