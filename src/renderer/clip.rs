@@ -140,6 +140,13 @@ impl ClippedPolygon {
         &self.vertices[..self.len]
     }
 
+    /// Yields a triangle fan for filling. Wireframes use the original
+    /// clipped edges, so they never draw the fan's internal diagonals.
+    pub(super) fn triangles(&self) -> impl Iterator<Item = [ClipPosition; 3]> + '_ {
+        let vertices = self.vertices();
+        (2..vertices.len()).map(move |i| [vertices[0], vertices[i - 1], vertices[i]])
+    }
+
     fn from_clipped(input: &[Vertex]) -> Self {
         let mut polygon = Self::EMPTY;
         // Distinct intersections can round to the same stored position.

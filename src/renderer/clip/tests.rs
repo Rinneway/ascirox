@@ -256,3 +256,69 @@ fn triangle_checks_all_vertices_even_when_behind_the_camera() {
         );
     }
 }
+
+#[test]
+fn empty_and_uncut_polygons_yield_zero_and_one_triangle() {
+    let empty = clip_triangle([ORIGIN; 3]).unwrap();
+    assert_eq!(empty.triangles().next(), None);
+    let triangle = clip_triangle(INSIDE).unwrap();
+    assert!(triangle.triangles().eq([INSIDE]));
+}
+
+#[test]
+fn a_fan_preserves_winding_and_covers_the_polygon_once() {
+    fn signed_area([a, b, c]: [ClipPosition; 3]) -> f64 {
+        let [a, b, c] = [a, b, c].map(|v| v.to_vec4());
+        let (ab, ac) = (b - a, c - a);
+        f64::from(ab.x) * f64::from(ac.y) - f64::from(ab.y) * f64::from(ac.x)
+    }
+
+    let [a, b, c] = NINE_CORNERS;
+    for (triangle, sign) in [([a, b, c], 1.0), ([a, c, b], -1.0)] {
+        let polygon = clip_triangle(triangle).unwrap();
+        let v = polygon.vertices();
+        let mut fan = polygon.triangles();
+        let mut total = 0.0;
+        for i in 2..9 {
+            let face = fan.next().unwrap();
+            assert_eq!(face, [v[0], v[i - 1], v[i]]);
+            let area = signed_area(face);
+            assert!(area * sign > 0.0);
+            total += area;
+        }
+        assert_eq!(fan.next(), None);
+        // The clipped hexagon has xy area 3 minus three corner triangles
+        // of area 1/8 each. The cross product measures twice that area.
+        assert_eq!(total, sign * 5.25);
+    }
+}
+
+#[test]
+fn indexed_mesh_reaches_a_filled_quad_and_three_original_wireframe_edges() {
+    use crate::math::{Direction, LocalSpace, Point3, Transform, WorldSpace};
+    use crate::mesh::{Mesh, Triangle};
+
+    let mesh = Mesh::new(
+        vec![
+            Point3::new(0.0, 0.5, 1.5),
+            Point3::new(-1.0, -1.0, 0.0),
+            Point3::new(1.0, -1.0, 0.0),
+        ],
+        vec![Triangle::new([0, 1, 2]).unwrap()],
+    )
+    .unwrap();
+    let lens = Perspective::new(FRAC_PI_2, 1.0, 1.0, 2.0).unwrap();
+    let camera = Camera::from_pose(Point::new(0.0, 0.0, 0.0), UnitQuat::IDENTITY, lens).unwrap();
+    let model =
+        Transform::<LocalSpace, WorldSpace>::translation(Direction::new(0.0, 0.0, -2.0)).unwrap();
+    let mvp = camera.view_projection() * model;
+    let corners = mesh.triangle_positions(0).unwrap().map(|p| mvp * p);
+    let [a, b, c] = corners;
+    let [left, _] = clip_segment([a, b]).unwrap().unwrap();
+    let [_, right] = clip_segment([c, a]).unwrap().unwrap();
+    assert_eq!(clip_segment([b, c]), Ok(Some([b, c])));
+    assert_eq!(left.to_vec4().z, 0.0);
+    assert_eq!(right.to_vec4().z, 0.0);
+    let polygon = clip_triangle(corners).unwrap();
+    assert!(polygon.triangles().eq([[right, left, b], [right, b, c]]));
+}
