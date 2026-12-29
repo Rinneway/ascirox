@@ -1,7 +1,8 @@
 use super::*;
 use crate::camera::{Camera, Perspective};
-use crate::math::{Point, UnitQuat};
-use crate::renderer::{Glyph, Viewport};
+use crate::math::{Direction, Point, Point3, UnitQuat};
+use crate::mesh::Triangle;
+use crate::renderer::Viewport;
 use std::f32::consts::FRAC_PI_2;
 
 fn camera(grid: Viewport) -> Camera<Perspective> {
@@ -37,4 +38,77 @@ fn failed_resize_keeps_the_original_grid_and_storage() {
         .unwrap();
     assert_eq!(frame.glyphs().as_ptr(), cells);
     assert_eq!(frame.glyphs(), &[Glyph::SPACE; 8]);
+}
+
+#[test]
+fn shared_vertices_use_one_slot_each_and_scratch_storage_survives_resize() {
+    let grid = Viewport::new(8, 8).unwrap();
+    let mut renderer = Renderer::new(grid).unwrap();
+    let quad = Mesh::new(
+        vec![
+            Point3::new(-1.0, -1.0, 0.0),
+            Point3::new(1.0, -1.0, 0.0),
+            Point3::new(1.0, 1.0, 0.0),
+            Point3::new(-1.0, 1.0, 0.0),
+        ],
+        vec![
+            Triangle::new([0, 1, 2]).unwrap(),
+            Triangle::new([0, 2, 3]).unwrap(),
+        ],
+    )
+    .unwrap();
+    let half = Mesh::new(quad.positions()[..3].to_vec(), vec![quad.triangles()[0]]).unwrap();
+    let model = Transform::translation(Direction::new(0.0, 0.0, -3.0)).unwrap();
+    let mark = Glyph::new(b'#').unwrap();
+    let mut pass = renderer.begin_frame(&camera(grid), Glyph::SPACE);
+    pass.draw_mesh(&quad, &model, RenderMode::Solid, mark)
+        .unwrap();
+    assert_eq!(pass.renderer.projected.len(), 4);
+    let storage = pass.renderer.projected.as_ptr();
+    pass.draw_mesh(&half, &model, RenderMode::Wireframe, mark)
+        .unwrap();
+    assert_eq!(pass.renderer.projected.len(), 3);
+    assert_eq!(pass.renderer.projected.as_ptr(), storage);
+    assert!(pass.finish().unwrap().glyphs().contains(&mark));
+
+    let next = Viewport::new(12, 6).unwrap();
+    renderer.resize(next).unwrap();
+    let mut pass = renderer.begin_frame(&camera(next), Glyph::SPACE);
+    pass.draw_mesh(&quad, &model, RenderMode::Solid, mark)
+        .unwrap();
+    assert_eq!(pass.renderer.projected.as_ptr(), storage);
+    assert_eq!(pass.finish().unwrap().viewport(), next);
+}
+
+#[test]
+fn a_late_vertex_error_blocks_further_draws_and_partial_output_in_both_modes() {
+    // At this aspect ratio the projection nearly doubles X.
+    let grid = Viewport::new(8, 8).unwrap();
+    let mut renderer = Renderer::new(grid).unwrap();
+    let positions = vec![
+        Point3::new(-0.5, -1.0, 0.0),
+        Point3::new(0.5, -1.0, 0.0),
+        Point3::new(0.0, 1.0, 0.0),
+        Point3::new(f32::MAX, 0.0, 0.0),
+    ];
+    let first = Triangle::new([0, 1, 2]).unwrap();
+    let valid = Mesh::new(positions.clone(), vec![first]).unwrap();
+    let overflow = Mesh::new(positions, vec![first, Triangle::new([1, 2, 3]).unwrap()]).unwrap();
+    let model = Transform::translation(Direction::new(0.0, 0.0, -3.0)).unwrap();
+    let invalid = Transform::uniform_scale(f32::MAX).unwrap();
+    let mark = Glyph::new(b'#').unwrap();
+    let error = RenderError::NonFiniteVertex { vertex: 3 };
+    for mode in [RenderMode::Wireframe, RenderMode::Solid] {
+        let mut pass = renderer.begin_frame(&camera(grid), Glyph::SPACE);
+        assert_eq!(pass.draw_mesh(&overflow, &model, mode, mark), Err(error));
+        assert!(pass.renderer.framebuffer.frame().glyphs().contains(&mark));
+        assert_eq!(pass.draw_mesh(&valid, &invalid, mode, mark), Err(error));
+        assert_eq!(pass.draw_mesh(&valid, &model, mode, mark), Err(error));
+        assert_eq!(pass.finish().unwrap_err(), error);
+
+        // The overflowing fourth vertex is unused in this mesh.
+        let mut pass = renderer.begin_frame(&camera(grid), Glyph::SPACE);
+        pass.draw_mesh(&valid, &model, mode, mark).unwrap();
+        assert!(pass.finish().unwrap().glyphs().contains(&mark));
+    }
 }

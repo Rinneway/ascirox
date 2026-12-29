@@ -111,10 +111,6 @@ impl Framebuffer {
 
     /// Returns true if the fragment replaces both the glyph and depth.
     /// Depth must be in `[0, 1]`. The first fragment wins ties, even for spaces.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "The drawing pass will call the rasterizers")
-    )]
     pub(super) fn write_fragment(&mut self, x: usize, y: usize, depth: f32, glyph: Glyph) -> bool {
         let Some(index) = cell_index(&self.viewport, x, y) else {
             return false;

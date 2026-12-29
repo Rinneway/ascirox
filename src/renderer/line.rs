@@ -11,7 +11,7 @@ pub(super) fn rasterize_line(
     endpoints: [ScreenPosition; 2],
     glyph: Glyph,
 ) {
-    let grid = buffer.frame().viewport();
+    let grid = buffer.viewport();
     let mut plot = |x: f64, y: f64, depth: f64| {
         // The right and bottom clip boundaries belong to the last cells.
         let column = (x.floor() as usize).min(grid.width() - 1);

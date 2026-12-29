@@ -1,45 +1,20 @@
 //! CPU rendering into a reusable grid of ASCII cells.
 
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "The draw pipeline will call the clippers")
-)]
 mod clip;
 mod error;
 mod framebuffer;
 mod glyph;
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "The wireframe pass will rasterize clipped edges")
-)]
 mod line;
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "The draw pipeline will normalize clipped vertices"
-    )
-)]
 mod ndc;
 mod pass;
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "The draw pipeline will map vertices to the screen"
-    )
-)]
 mod screen;
 #[cfg(test)]
 mod test_support;
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "The solid pass will rasterize clipped triangles")
-)]
 mod triangle;
 mod viewport;
 
 use crate::camera::{Camera, CameraProjection};
+use crate::math::ClipPosition;
 use framebuffer::Framebuffer;
 
 pub use error::{GlyphError, RenderError, ViewportError};
@@ -49,8 +24,10 @@ pub use pass::{RenderMode, RenderPass};
 pub use viewport::Viewport;
 
 /// Owns the ASCII cells and depth buffer shared by successive frames.
+/// Projected positions are reused across draws and retained across resizes.
 pub struct Renderer {
     framebuffer: Framebuffer,
+    projected: Vec<ClipPosition>,
 }
 
 impl Renderer {
@@ -58,6 +35,7 @@ impl Renderer {
     pub fn new(viewport: Viewport) -> Result<Self, RenderError> {
         Ok(Self {
             framebuffer: Framebuffer::new(viewport)?,
+            projected: Vec::new(),
         })
     }
 
