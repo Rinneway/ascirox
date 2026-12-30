@@ -1,12 +1,12 @@
 use std::f32::consts::TAU;
 
-use ascirox::math::{Normal3, Point3, Vec3};
+use ascirox::math::{Direction3, LocalSpace, Normal, Point3, Transform, Vec3, WorldSpace};
 use ascirox::mesh::{Mesh, MeshError, Triangle};
 
 // Each draw takes one glyph, so the two triangles of a face share a mesh.
 pub struct Face {
     pub mesh: Mesh,
-    pub normal: Normal3,
+    diagonals: [Direction3; 2],
 }
 
 impl Face {
@@ -17,9 +17,20 @@ impl Face {
             points.to_vec(),
             vec![Triangle::new([0, 1, 2])?, Triangle::new([0, 2, 3])?],
         )?;
-        // Crossing the diagonals averages the two area-weighted triangle normals.
-        let normal = Normal3::try_from_edges(c - a, d - b).expect("convex face");
-        Ok(Self { mesh, normal })
+        Ok(Self {
+            mesh,
+            diagonals: [c - a, d - b],
+        })
+    }
+
+    pub fn world_normal(
+        &self,
+        model: &Transform<LocalSpace, WorldSpace>,
+    ) -> Option<Normal<WorldSpace>> {
+        // The diagonal cross product combines both triangle normals by area.
+        // Transform directions so translation cannot affect the result.
+        let [a, b] = self.diagonals;
+        Normal::try_from_edges(*model * a, *model * b)
     }
 }
 

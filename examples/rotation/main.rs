@@ -11,9 +11,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use ascirox::camera::{Camera, Perspective};
-use ascirox::math::{
-    Direction, Direction3, LocalSpace, Point, Transform, UnitQuat, Vec3, WorldSpace,
-};
+use ascirox::lighting::DirectionalLight;
+use ascirox::math::{Direction, LocalSpace, Point, Transform, UnitQuat, Vec3, WorldSpace};
 use ascirox::mesh::MeshError;
 use ascirox::renderer::{Glyph, GlyphRamp, RenderMode, Renderer, Viewport};
 use geometry::Face;
@@ -56,6 +55,7 @@ struct Demo {
     models: [Model; 3],
     camera: Camera<Perspective>,
     renderer: Renderer,
+    light: DirectionalLight,
     ramp: GlyphRamp,
 }
 
@@ -67,6 +67,7 @@ impl Demo {
             models: models()?,
             camera: Camera::from_pose(Point::new(0.0, 0.0, 0.0), UnitQuat::IDENTITY, lens)?,
             renderer: Renderer::new(grid)?,
+            light: DirectionalLight::new(Direction::new(-0.48, 0.6, 0.64), 0.0)?,
             ramp: GlyphRamp::default(),
         })
     }
@@ -83,14 +84,12 @@ impl Demo {
         )
         .unwrap();
 
-        // Rotate the unit light direction into local space once for all the faces.
-        let light = rotation
-            .inverse()
-            .rotate_direction(Direction3::new(-0.48, 0.6, 0.64))
-            .to_vec3();
         let mut pass = self.renderer.begin_frame(&self.camera, Glyph::SPACE);
         for face in &model.faces {
-            let brightness = face.normal.to_vec3().dot(light);
+            let Some(normal) = face.world_normal(&transform) else {
+                continue;
+            };
+            let brightness = self.light.brightness(normal);
             let glyph = self
                 .ramp
                 .sample(brightness)

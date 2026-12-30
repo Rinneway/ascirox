@@ -48,6 +48,43 @@ fn all_models_use_the_selected_ramp() {
 }
 
 #[test]
+fn world_normals_follow_rotation_and_ignore_translation() {
+    let faces = geometry::cube().unwrap();
+    let turn = UnitQuat::rotation_z(std::f32::consts::FRAC_PI_2).unwrap();
+    let transform = Transform::from_trs(
+        Direction::new(1e8, -1e8, 1e8),
+        turn,
+        Vec3::new(2.0, 3.0, 0.5),
+    )
+    .unwrap();
+    let normal = faces[0].world_normal(&transform).unwrap();
+    assert!((normal.to_vec3() - Vec3::Y).length() < 1e-6);
+}
+
+#[test]
+fn full_ambient_light_preserves_coverage_and_selects_the_brightest_glyph() {
+    let mut demo = Demo::new().unwrap();
+    let original = demo.light;
+    for i in 0..demo.models.len() {
+        let time = i as u64 * SECONDS_PER_MODEL;
+        demo.light = original;
+        let shaded = snapshot(&mut demo, time);
+        demo.light = DirectionalLight::new(original.direction(), 1.0).unwrap();
+        let flat = snapshot(&mut demo, time);
+        for (before, after) in shaded.bytes().zip(flat.bytes()).take(HEIGHT * (WIDTH + 1)) {
+            assert_eq!(
+                after,
+                if before.is_ascii_whitespace() {
+                    before
+                } else {
+                    b'@'
+                }
+            );
+        }
+    }
+}
+
+#[test]
 fn every_model_rotates_and_has_multiple_shades() {
     let mut demo = Demo::new().unwrap();
     for (i, name) in ["CUBE", "TORUS", "TREFOIL KNOT"].iter().enumerate() {
