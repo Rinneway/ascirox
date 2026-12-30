@@ -12,6 +12,34 @@ impl fmt::Display for GlyphError {
 
 impl std::error::Error for GlyphError {}
 
+/// An invalid sequence of printable ASCII shades.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GlyphRampError {
+    /// There is no glyph to sample.
+    Empty,
+    /// The input contains a character outside the printable ASCII range.
+    InvalidGlyph {
+        /// Zero-based byte offset of the first invalid character.
+        index: usize,
+    },
+}
+
+impl fmt::Display for GlyphRampError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Empty => f.write_str("a glyph ramp needs at least one glyph"),
+            Self::InvalidGlyph { index } => {
+                write!(
+                    f,
+                    "expected printable ASCII at byte {index} of the glyph ramp"
+                )
+            }
+        }
+    }
+}
+
+impl std::error::Error for GlyphRampError {}
+
 /// An invalid viewport dimension or aspect ratio.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ViewportError {

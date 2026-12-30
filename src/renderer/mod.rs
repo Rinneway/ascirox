@@ -4,6 +4,7 @@ mod clip;
 mod error;
 mod framebuffer;
 mod glyph;
+mod glyph_ramp;
 mod line;
 mod ndc;
 mod pass;
@@ -17,9 +18,10 @@ use crate::camera::{Camera, CameraProjection};
 use crate::math::ClipPosition;
 use framebuffer::Framebuffer;
 
-pub use error::{GlyphError, RenderError, ViewportError};
+pub use error::{GlyphError, GlyphRampError, RenderError, ViewportError};
 pub use framebuffer::Frame;
 pub use glyph::Glyph;
+pub use glyph_ramp::GlyphRamp;
 pub use pass::{RenderMode, RenderPass};
 pub use viewport::Viewport;
 
