@@ -2,8 +2,8 @@ use std::marker::PhantomData;
 use std::ops::Mul;
 
 use super::{
-    CartesianSpace, ClipPosition, ClipSpace, Direction, Mat4, Point, UnitQuat, Vec3, Vec4,
-    ViewSpace,
+    CartesianSpace, ClipPosition, ClipSpace, Direction, Mat4, Normal, Point, UnitQuat, Vec3, Vec4,
+    ViewSpace, wide,
 };
 
 /// A matrix whose input and output coordinate systems are checked at compile time.
@@ -110,6 +110,24 @@ impl<From: CartesianSpace, To: CartesianSpace> Transform<From, To> {
     pub fn try_inverse(self) -> Option<Transform<To, From>> {
         Transform::try_from_affine(self.matrix.try_inverse()?)
     }
+
+    // For the linear part A, (A u) x (A v) = cofactor(A) (u x v).
+    // Prepare its columns once per mesh. This preserves winding under
+    // reflections and works even when the transform has no inverse.
+    pub(crate) fn face_normals(self) -> impl Fn([Point<From>; 3]) -> Option<Normal<To>> {
+        let [x, y, z, _] = self
+            .matrix
+            .to_cols()
+            .map(|v| [v.x, v.y, v.z].map(f64::from));
+        let nx = wide::cross(y, z);
+        let ny = wide::cross(z, x);
+        let nz = wide::cross(x, y);
+        move |points| {
+            let [a, b, c] = wide::triangle_area_terms(points.map(Point::to_vec3)).map(wide::sum);
+            let area = std::array::from_fn(|i| wide::sum([a * nx[i], b * ny[i], c * nz[i]]));
+            Normal::try_from_area(area)
+        }
+    }
 }
 
 impl<From: CartesianSpace, To: CartesianSpace> Mul<Point<From>> for Transform<From, To> {
@@ -185,5 +203,36 @@ impl<From: CartesianSpace> Mul<Point<From>> for Transform<From, ClipSpace> {
 
     fn mul(self, point: Point<From>) -> ClipPosition {
         ClipPosition::new(self.matrix * Vec4::point(point))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::math::{LocalSpace, Point3, WorldSpace};
+
+    #[test]
+    fn transformed_areas_are_normalized_even_when_their_squares_do_not_fit() {
+        for size in [f32::from_bits(1), f32::MAX] {
+            let model = Transform::<LocalSpace, WorldSpace>::uniform_scale(size).unwrap();
+            let normal = model.face_normals();
+            let a = Point3::new(-size, -size, 0.0);
+            let b = Point3::new(size, -size, 0.0);
+            let c = Point3::new(0.0, size, 0.0);
+            assert_eq!(normal([a, b, c]).unwrap().to_vec3(), Vec3::Z);
+            assert_eq!(normal([a, c, b]).unwrap().to_vec3(), -Vec3::Z);
+        }
+    }
+
+    #[test]
+    fn a_tiny_offset_keeps_its_orientation_in_every_cyclic_order() {
+        let large = 2.0_f32.powi(100);
+        let a = Point3::new(large, large, 0.0);
+        let b = Point3::new(-large, -large, 0.0);
+        let c = Point3::new(0.0, 2.0_f32.powi(-100), 0.0);
+        let normal = Transform::<LocalSpace, LocalSpace>::IDENTITY.face_normals();
+        for points in [[a, b, c], [b, c, a], [c, a, b]] {
+            assert_eq!(normal(points).unwrap().to_vec3(), -Vec3::Z);
+        }
     }
 }

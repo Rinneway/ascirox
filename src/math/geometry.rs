@@ -1,7 +1,7 @@
 use std::marker::PhantomData;
 use std::ops::{Add, Mul, Sub};
 
-use super::{CartesianSpace, Vec3};
+use super::{CartesianSpace, Vec3, wide};
 
 /// A Cartesian position. Subtract two points to get a displacement.
 ///
@@ -120,6 +120,18 @@ impl<S: CartesianSpace> Normal<S> {
     pub fn try_from_edges(a: Direction<S>, b: Direction<S>) -> Option<Self> {
         a.0.try_unit_cross(b.0)
             .map(|normal| Self(normal, PhantomData))
+    }
+
+    pub(super) fn try_from_area(area: [f64; 3]) -> Option<Self> {
+        // A transformed area contains products of four f32 values. Its
+        // components fit in f64, but their squares can overflow or underflow.
+        let [x, y, z] = area.map(f64::abs);
+        let scale = x.max(y).max(z);
+        if scale == 0.0 {
+            return None;
+        }
+        let unit = wide::try_normalize(area.map(|v| v / scale))?;
+        Some(Self(Vec3::from_f64_array(unit), PhantomData))
     }
 
     /// Returns the unit vector perpendicular to the surface.

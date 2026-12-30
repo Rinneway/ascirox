@@ -31,21 +31,24 @@ pub(crate) fn cross([ax, ay, az]: [f64; 3], [bx, by, bz]: [f64; 3]) -> [f64; 3] 
     [ay * bz - az * by, az * bx - ax * bz, ax * by - ay * bx]
 }
 
-// A triangle has zero area exactly when all three projected areas vanish.
-// Expand each determinant before subtracting coordinates so a small offset
-// survives even when the other corners are far from the origin.
-pub(crate) fn are_collinear(points: [Vec3; 3]) -> bool {
+// Expand (b - a) x (c - a) before subtracting coordinates so a small
+// offset survives even when the other corners are far from the origin.
+pub(super) fn triangle_area_terms(points: [Vec3; 3]) -> [[f64; 6]; 3] {
     let [a, b, c] = points.map(Vec3::to_f64_array);
-    [(0, 1), (1, 2), (2, 0)].into_iter().all(|(i, j)| {
-        sums_to_zero([
+    [(1, 2), (2, 0), (0, 1)].map(|(i, j)| {
+        [
             a[i] * b[j],
             -a[j] * b[i],
             b[i] * c[j],
             -b[j] * c[i],
             c[i] * a[j],
             -c[j] * a[i],
-        ])
+        ]
     })
+}
+
+pub(crate) fn are_collinear(points: [Vec3; 3]) -> bool {
+    triangle_area_terms(points).into_iter().all(sums_to_zero)
 }
 
 pub(crate) fn sums_to_zero<const N: usize>(products: [f64; N]) -> bool {

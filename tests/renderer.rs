@@ -1,11 +1,12 @@
 use std::f32::consts::FRAC_PI_2;
 
 use ascirox::camera::{Camera, CameraProjection, Perspective};
+use ascirox::lighting::DirectionalLight;
 use ascirox::math::{
-    Direction, LocalSpace, Mat4, Point, Point3, Projection, Transform, UnitQuat, WorldSpace,
+    Direction, LocalSpace, Mat4, Point, Point3, Projection, Transform, UnitQuat, Vec3, WorldSpace,
 };
 use ascirox::mesh::{Mesh, Triangle};
-use ascirox::renderer::{Glyph, RenderError, RenderMode, Renderer, Viewport};
+use ascirox::renderer::{Glyph, GlyphRamp, RenderError, RenderMode, Renderer, Viewport};
 
 // Keep coordinates exact for cell and depth assertions. The lens need not be Copy.
 struct IdentityLens;
@@ -276,4 +277,147 @@ fn overflowing_matrix_invalidates_only_the_active_pass() {
     next.draw_mesh(&mesh, &valid, RenderMode::Solid, mark)
         .unwrap();
     assert_eq!(next.finish().unwrap().get(4, 4), Some(mark));
+}
+
+#[test]
+fn shared_vertices_can_have_different_shades_on_opposite_windings() {
+    let quad = square();
+    let mesh = Mesh::new(
+        quad.positions().to_vec(),
+        vec![quad.triangles()[0], quad.triangles()[1].reversed()],
+    )
+    .unwrap();
+    let mut renderer = Renderer::new(Viewport::new(8, 8).unwrap()).unwrap();
+    let light = DirectionalLight::new(Direction::new(0.0, 0.0, 1.0), 0.5).unwrap();
+    let ramp = GlyphRamp::new(" .#").unwrap();
+    let mut pass = renderer.begin_frame(&camera(0.0), Glyph::SPACE);
+    pass.draw_lit_mesh(&mesh, &model(0.0, 0.5), &light, &ramp)
+        .unwrap();
+    let frame = pass.finish().unwrap();
+    assert_eq!(frame.get(2, 2), Some(Glyph::new(b'.').unwrap()));
+    assert_eq!(frame.get(5, 5), Some(Glyph::new(b'#').unwrap()));
+    assert_eq!(
+        frame
+            .glyphs()
+            .iter()
+            .filter(|&&g| g != Glyph::SPACE)
+            .count(),
+        16
+    );
+}
+
+#[test]
+fn lighting_follows_transformed_edges_even_with_a_singular_scale() {
+    // The local normal points along (-1, 0, 1). Scaling X by 2 and Z by
+    // 0.5 changes its direction to (-0.25, 0, 1).
+    let mesh = Mesh::new(
+        vec![
+            Point3::new(-0.5, -0.5, -0.5),
+            Point3::new(0.5, -0.5, 0.5),
+            Point3::new(0.0, 0.5, 0.0),
+        ],
+        vec![Triangle::new([0, 1, 2]).unwrap()],
+    )
+    .unwrap();
+    let mut renderer = Renderer::new(Viewport::new(9, 9).unwrap()).unwrap();
+    let light = DirectionalLight::new(Direction::new(0.0, 0.0, 1.0), 0.0).unwrap();
+    let ramp = GlyphRamp::new("0123456789").unwrap();
+    for (scale, expected) in [
+        (Vec3::ONE, b'6'),
+        (Vec3::new(2.0, 1.0, 0.5), b'9'),
+        (Vec3::new(-2.0, 1.0, 0.5), b'0'),
+        (Vec3::new(1.0, 1.0, 0.0), b'9'),
+        (Vec3::new(1.0, 0.0, 1.0), b' '),
+    ] {
+        let transform =
+            Transform::from_trs(Direction::new(0.0, 0.0, 0.5), UnitQuat::IDENTITY, scale).unwrap();
+        let mut pass = renderer.begin_frame(&camera(0.0), Glyph::SPACE);
+        pass.draw_lit_mesh(&mesh, &transform, &light, &ramp)
+            .unwrap();
+        assert_eq!(
+            pass.finish().unwrap().get(4, 4).unwrap().as_byte(),
+            expected,
+            "{scale:?}"
+        );
+    }
+}
+
+#[test]
+fn shading_uses_world_space_before_camera_rotation_or_translation_rounding() {
+    let mesh = square();
+    let mut renderer = Renderer::new(Viewport::new(9, 9).unwrap()).unwrap();
+    let light = DirectionalLight::new(Direction::new(1.0, 0.0, 0.0), 0.0).unwrap();
+    let ramp = GlyphRamp::new(".+#").unwrap();
+    let rotation = UnitQuat::rotation_y(FRAC_PI_2).unwrap();
+    for y in [0.0, 1.0e20] {
+        let camera = Camera::from_pose(Point::new(0.0, y, 0.0), rotation, IdentityLens).unwrap();
+        let transform =
+            Transform::from_trs(Direction::new(0.0, y, 0.0), rotation, Vec3::ONE).unwrap();
+        let mut pass = renderer.begin_frame(&camera, Glyph::SPACE);
+        pass.draw_lit_mesh(&mesh, &transform, &light, &ramp)
+            .unwrap();
+        assert_eq!(
+            pass.finish().unwrap().get(4, 4),
+            Some(Glyph::new(b'#').unwrap())
+        );
+    }
+}
+
+#[test]
+fn a_clipped_triangle_keeps_its_original_shade_across_the_entire_fan() {
+    let mut renderer = Renderer::new(Viewport::new(21, 21).unwrap()).unwrap();
+    let lens = Perspective::new(FRAC_PI_2, 1.0, 1.0, 10.0).unwrap();
+    let camera = Camera::from_pose(Point::new(0.0, 0.0, 0.0), UnitQuat::IDENTITY, lens).unwrap();
+    let mesh = Mesh::new(
+        vec![
+            Point3::new(-4.0, -3.0, -0.25),
+            Point3::new(4.0, -3.0, -4.25),
+            Point3::new(0.0, 4.0, -2.25),
+        ],
+        vec![Triangle::new([0, 1, 2]).unwrap()],
+    )
+    .unwrap();
+    let light = DirectionalLight::new(Direction::new(1.0, 0.0, 0.0), 0.0).unwrap();
+    let ramp = GlyphRamp::new("0123456789").unwrap();
+    // z = -0.5 x - 2.25, so the brightness is 1 / sqrt(5).
+    let expected = Glyph::new(b'4').unwrap();
+    let transform = model(0.0, 0.0);
+    let mut pass = renderer.begin_frame(&camera, Glyph::SPACE);
+    pass.draw_mesh(&mesh, &transform, RenderMode::Solid, expected)
+        .unwrap();
+    let reference = pass.finish().unwrap().glyphs().to_vec();
+    assert!(reference.contains(&expected));
+    assert!(reference.contains(&Glyph::SPACE));
+    let mut pass = renderer.begin_frame(&camera, Glyph::SPACE);
+    pass.draw_lit_mesh(&mesh, &transform, &light, &ramp)
+        .unwrap();
+    assert_eq!(pass.finish().unwrap().glyphs(), reference);
+}
+
+#[test]
+fn a_lit_space_occludes_solid_and_wireframe_fragments_and_respects_ties() {
+    let mut renderer = Renderer::new(Viewport::new(8, 8).unwrap()).unwrap();
+    let mesh = square();
+    let light = DirectionalLight::new(Direction::new(0.0, 0.0, -1.0), 0.0).unwrap();
+    let ramp = GlyphRamp::new(" #").unwrap();
+    let mark = Glyph::new(b'+').unwrap();
+    let background = Glyph::new(b'-').unwrap();
+    // Both the solid square and its wireframe diagonal cover (4, 4).
+    for mode in [RenderMode::Solid, RenderMode::Wireframe] {
+        for (depth, expected) in [(0.25, mark), (0.5, mark), (0.75, Glyph::SPACE)] {
+            let mut pass = renderer.begin_frame(&camera(0.0), background);
+            pass.draw_mesh(&mesh, &model(0.0, depth), mode, mark)
+                .unwrap();
+            pass.draw_lit_mesh(&mesh, &model(0.0, 0.5), &light, &ramp)
+                .unwrap();
+            assert_eq!(pass.finish().unwrap().get(4, 4), Some(expected));
+
+            let mut pass = renderer.begin_frame(&camera(0.0), background);
+            pass.draw_lit_mesh(&mesh, &model(0.0, depth), &light, &ramp)
+                .unwrap();
+            pass.draw_mesh(&mesh, &model(0.0, 0.5), mode, mark).unwrap();
+            let expected = if depth > 0.5 { mark } else { Glyph::SPACE };
+            assert_eq!(pass.finish().unwrap().get(4, 4), Some(expected));
+        }
+    }
 }

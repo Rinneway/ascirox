@@ -1,14 +1,15 @@
 use std::alloc::Layout;
 
 use crate::camera::{Camera, CameraProjection, View};
-use crate::math::{ClipPosition, ClipSpace, LocalSpace, Projection, Transform, WorldSpace};
+use crate::lighting::DirectionalLight;
+use crate::math::{ClipPosition, ClipSpace, LocalSpace, Point3, Projection, Transform, WorldSpace};
 use crate::mesh::Mesh;
 
 use super::clip::{ClipError, clip_segment, clip_triangle};
 use super::line::rasterize_line;
 use super::ndc::NdcPosition;
 use super::triangle::rasterize_triangle;
-use super::{Frame, Glyph, RenderError, Renderer};
+use super::{Frame, Glyph, GlyphRamp, RenderError, Renderer};
 
 #[cfg(test)]
 mod tests;
@@ -20,6 +21,11 @@ pub enum RenderMode {
     Wireframe,
     /// Fill both sides of each visible triangle.
     Solid,
+}
+
+enum DrawStyle<F> {
+    Wireframe(Glyph),
+    Fill(F),
 }
 
 /// A single camera view with a shared depth buffer.
@@ -69,13 +75,73 @@ impl<'a> RenderPass<'a> {
         mode: RenderMode,
         glyph: Glyph,
     ) -> Result<(), RenderError> {
+        let style = match mode {
+            RenderMode::Wireframe => DrawStyle::Wireframe(glyph),
+            RenderMode::Solid => DrawStyle::Fill(|_| Some(glyph)),
+        };
+        self.submit(mesh, model, style)
+    }
+
+    /// Fills each triangle with one glyph chosen by its world-space normal.
+    ///
+    /// Winding determines the normal. Both sides are drawn, with ambient
+    /// light alone on faces pointing away from the source. Clipping preserves
+    /// the original shade. Faces collapsed by the model transform are skipped.
+    ///
+    /// Shares the depth buffer and error handling of [Self::draw_mesh].
+    /// A space in the ramp still writes depth. The light and ramp are borrowed
+    /// only for this call.
+    ///
+    /// ```rust
+    /// use ascirox::lighting::DirectionalLight;
+    /// use ascirox::math::Direction;
+    /// use ascirox::renderer::GlyphRamp;
+    /// # use ascirox::camera::{Camera, Perspective};
+    /// # use ascirox::math::{Point, Point3, Transform, UnitQuat};
+    /// # use ascirox::mesh::{Mesh, Triangle};
+    /// # use ascirox::renderer::{Glyph, Renderer, Viewport};
+    /// # let lens = Perspective::new(std::f32::consts::FRAC_PI_2, 1.0, 0.1, 10.0)?;
+    /// # let camera = Camera::from_pose(Point::new(0.0, 0.0, 0.0), UnitQuat::IDENTITY, lens)?;
+    /// # let mut renderer = Renderer::new(Viewport::new(5, 5)?)?;
+    /// # let mut pass = renderer.begin_frame(&camera, Glyph::SPACE);
+    /// # let mesh = Mesh::new(vec![Point3::new(-1.0, -1.0, 0.0), Point3::new(1.0, -1.0, 0.0),
+    /// #     Point3::new(0.0, 1.0, 0.0)], vec![Triangle::new([0, 1, 2])?])?;
+    /// # let model = Transform::translation(Direction::new(0.0, 0.0, -2.0)).unwrap();
+    ///
+    /// let light = DirectionalLight::new(Direction::new(0.0, 0.0, 1.0), 0.2)?;
+    /// let ramp = GlyphRamp::new(".:-+#")?;
+    /// pass.draw_lit_mesh(&mesh, &model, &light, &ramp)?;
+    /// # assert_eq!(pass.finish()?.get(2, 2), Some(Glyph::new(b'#')?));
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn draw_lit_mesh(
+        &mut self,
+        mesh: &Mesh,
+        model: &Transform<LocalSpace, WorldSpace>,
+        light: &DirectionalLight,
+        ramp: &GlyphRamp,
+    ) -> Result<(), RenderError> {
+        let face_normal = model.face_normals();
+        let shade = |points| {
+            let normal = face_normal(points)?;
+            ramp.sample(light.brightness(normal))
+        };
+        self.submit(mesh, model, DrawStyle::Fill(shade))
+    }
+
+    fn submit(
+        &mut self,
+        mesh: &Mesh,
+        model: &Transform<LocalSpace, WorldSpace>,
+        style: DrawStyle<impl Fn([Point3; 3]) -> Option<Glyph>>,
+    ) -> Result<(), RenderError> {
         if let Some(error) = self.error {
             return Err(error);
         }
         if mesh.triangles().is_empty() {
             return Ok(());
         }
-        draw(self, mesh, model, mode, glyph).inspect_err(|&error| self.error = Some(error))
+        draw(self, mesh, model, style).inspect_err(|&error| self.error = Some(error))
     }
 
     /// Consumes the pass and borrows the completed cells without copying them.
@@ -102,8 +168,7 @@ fn draw(
     pass: &mut RenderPass<'_>,
     mesh: &Mesh,
     model: &Transform<LocalSpace, WorldSpace>,
-    mode: RenderMode,
-    glyph: Glyph,
+    style: DrawStyle<impl Fn([Point3; 3]) -> Option<Glyph>>,
 ) -> Result<(), RenderError> {
     let mvp = pass.view_projection * *model;
     if !mvp.to_mat4().is_finite() {
@@ -143,20 +208,27 @@ fn draw(
             },
             ClipError::PolygonOverflow => RenderError::ClippingFailed { triangle },
         };
-        match mode {
-            RenderMode::Wireframe => {
+        match &style {
+            DrawStyle::Wireframe(glyph) => {
                 let [a, b, c] = indices;
                 for edge in [[a, b], [b, c], [c, a]] {
                     let segment = clip_segment(edge.map(|i| projected[i]))
                         .map_err(|error| failure(error, &edge))?;
                     if let Some([start, end]) = segment {
-                        rasterize_line(framebuffer, [screen(start)?, screen(end)?], glyph);
+                        rasterize_line(framebuffer, [screen(start)?, screen(end)?], *glyph);
                     }
                 }
             }
-            RenderMode::Solid => {
+            DrawStyle::Fill(shade) => {
                 let mut polygon = clip_triangle(indices.map(|i| projected[i]))
                     .map_err(|error| failure(error, &indices))?;
+                if polygon.vertices().is_empty() {
+                    continue;
+                }
+                // Shade the original face once, before splitting the clipped polygon.
+                let Some(glyph) = shade(indices.map(|i| positions[i])) else {
+                    continue;
+                };
                 polygon.align_fan();
                 for [a, b, c] in polygon.triangles() {
                     rasterize_triangle(framebuffer, [screen(a)?, screen(b)?, screen(c)?], glyph);
