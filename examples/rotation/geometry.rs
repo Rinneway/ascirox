@@ -1,65 +1,55 @@
 use std::f32::consts::TAU;
 
-use ascirox::math::{Direction3, LocalSpace, Normal, Point3, Transform, Vec3, WorldSpace};
+use ascirox::math::{Point3, Vec3};
 use ascirox::mesh::{Mesh, MeshError, Triangle};
 
-// Each draw takes one glyph, so the two triangles of a face share a mesh.
-pub struct Face {
-    pub mesh: Mesh,
-    diagonals: [Direction3; 2],
+pub(super) fn push_quad(
+    triangles: &mut Vec<Triangle>,
+    [a, b, c, d]: [u32; 4],
+) -> Result<(), MeshError> {
+    triangles.push(Triangle::new([a, b, c])?);
+    triangles.push(Triangle::new([a, c, d])?);
+    Ok(())
 }
 
-impl Face {
-    fn new(corners: [Vec3; 4]) -> Result<Self, MeshError> {
-        let points = corners.map(|v| Point3::new(v.x, v.y, v.z));
-        let [a, b, c, d] = points;
-        let mesh = Mesh::new(
-            points.to_vec(),
-            vec![Triangle::new([0, 1, 2])?, Triangle::new([0, 2, 3])?],
-        )?;
-        Ok(Self {
-            mesh,
-            diagonals: [c - a, d - b],
-        })
-    }
+pub fn cube() -> Result<Mesh, MeshError> {
+    let r = 0.94;
+    let positions = vec![
+        Point3::new(-r, -r, -r),
+        Point3::new(r, -r, -r),
+        Point3::new(r, r, -r),
+        Point3::new(-r, r, -r),
+        Point3::new(-r, -r, r),
+        Point3::new(r, -r, r),
+        Point3::new(r, r, r),
+        Point3::new(-r, r, r),
+    ];
 
-    pub fn world_normal(
-        &self,
-        model: &Transform<LocalSpace, WorldSpace>,
-    ) -> Option<Normal<WorldSpace>> {
-        // The diagonal cross product combines both triangle normals by area.
-        // Transform directions so translation cannot affect the result.
-        let [a, b] = self.diagonals;
-        Normal::try_from_edges(*model * a, *model * b)
+    // Counterclockwise as seen from outside the cube.
+    let faces = [
+        [1, 2, 6, 5], // +X
+        [4, 7, 3, 0], // -X
+        [3, 7, 6, 2], // +Y
+        [1, 5, 4, 0], // -Y
+        [4, 5, 6, 7], // +Z
+        [3, 2, 1, 0], // -Z
+    ];
+    let mut triangles = Vec::with_capacity(2 * faces.len());
+    for face in faces {
+        push_quad(&mut triangles, face)?;
     }
+    Mesh::new(positions, triangles)
 }
 
-pub fn cube() -> Result<Vec<Face>, MeshError> {
-    let mut faces = Vec::with_capacity(6);
-    for (axis, right) in [(Vec3::X, Vec3::Y), (Vec3::Y, Vec3::Z), (Vec3::Z, Vec3::X)] {
-        for center in [axis, -axis] {
-            let up = center.cross(right);
-            let corners = [
-                center - right - up,
-                center + right - up,
-                center + right + up,
-                center - right + up,
-            ];
-            faces.push(Face::new(corners.map(|v| v * 0.94))?);
-        }
-    }
-    Ok(faces)
-}
-
-pub fn torus() -> Result<Vec<Face>, MeshError> {
-    tube::<16>(48, 0.46, |t| {
+pub fn torus() -> Result<Mesh, MeshError> {
+    tube(48, 16, 0.46, |t| {
         let (s, c) = t.sin_cos();
         (Vec3::new(c, s, 0.0) * 1.2, Vec3::new(-s, c, 0.0))
     })
 }
 
-pub fn trefoil() -> Result<Vec<Face>, MeshError> {
-    tube::<12>(96, 0.23, |t| {
+pub fn trefoil() -> Result<Mesh, MeshError> {
+    tube(96, 12, 0.23, |t| {
         let (s, c) = t.sin_cos();
         let (s2, c2) = (2.0 * t).sin_cos();
         let (s3, c3) = (3.0 * t).sin_cos();
@@ -70,32 +60,33 @@ pub fn trefoil() -> Result<Vec<Face>, MeshError> {
 }
 
 // Sweep a circular cross section along a closed curve and join adjacent rings.
-fn tube<const SIDES: usize>(
-    count: usize,
+fn tube(
+    rings: u32,
+    sides: u32,
     radius: f32,
     path: impl Fn(f32) -> (Vec3, Vec3),
-) -> Result<Vec<Face>, MeshError> {
-    let mut rings: Vec<[Vec3; SIDES]> = Vec::with_capacity(count);
-    for i in 0..count {
-        let (center, tangent) = path(TAU * i as f32 / count as f32);
+) -> Result<Mesh, MeshError> {
+    let count = (rings * sides) as usize;
+    let mut positions = Vec::with_capacity(count);
+    let mut triangles = Vec::with_capacity(2 * count);
+    for i in 0..rings {
+        let (center, tangent) = path(TAU * i as f32 / rings as f32);
         let tangent = tangent.try_normalize().expect("regular curve");
         // Both paths have a nonzero tangent in the XY plane.
         let radial = tangent.cross(Vec3::Z).try_normalize().unwrap();
         let up = radial.cross(tangent);
-        rings.push(std::array::from_fn(|j| {
-            let (s, c) = (TAU * j as f32 / SIDES as f32).sin_cos();
-            center + (radial * c + up * s) * radius
-        }));
-    }
 
-    let mut faces = Vec::with_capacity(count * SIDES);
-    for i in 0..count {
-        let a = &rings[i];
-        let b = &rings[(i + 1) % count];
-        for j in 0..SIDES {
-            let next = (j + 1) % SIDES;
-            faces.push(Face::new([a[j], b[j], b[next], a[next]])?);
+        // Wrap both indices so the seams reuse the first ring and side.
+        let a = i * sides;
+        let b = (i + 1) % rings * sides;
+        for j in 0..sides {
+            let (s, c) = (TAU * j as f32 / sides as f32).sin_cos();
+            let point = center + (radial * c + up * s) * radius;
+            positions.push(Point3::new(point.x, point.y, point.z));
+
+            let next = (j + 1) % sides;
+            push_quad(&mut triangles, [a + j, b + j, b + next, a + next])?;
         }
     }
-    Ok(faces)
+    Mesh::new(positions, triangles)
 }

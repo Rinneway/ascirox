@@ -45,10 +45,19 @@ Use a monospaced font in an ANSI terminal with at least 80 columns and
 <details>
 <summary>Animation and still frames</summary>
 
-The preview above shows the three models side by side. The terminal example
-cycles through them one at a time. It builds the meshes once, computes
-rotations from elapsed time and chooses each face's glyph from its angle to
-a fixed light. The example handles shading, timing and terminal output.
+The terminal demo cycles through the cube, torus and trefoil knot shown
+above, then a **tesseract** (a four-dimensional hypercube). The tesseract
+appears 18 seconds into the 24-second loop.
+
+The first three meshes are built once. The [tesseract](https://github.com/Rinneway/ascirox/blob/main/examples/rotation/tesseract.rs)
+rotates its 16 corners in the XW plane and projects them into 3D. The
+fourth coordinate controls perspective. The two layers at `w = ±1` start
+as nested cubes. Each frame, the demo connects the projected corners
+with 32 thin rods so the inner edges remain visible.
+
+The renderer projects each shared vertex once per draw. A fixed light
+and a ramp of ASCII characters give each triangle its shade. The example
+calls `draw_lit_mesh` once per frame and handles timing and terminal output.
 
 Redirect the demo to a file or pipe to get one still per model without
 terminal escape sequences. For a single scene, run the
@@ -126,10 +135,32 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 | [`math`](https://docs.rs/ascirox/latest/ascirox/math/) | Work with points, directions, matrices, quaternions and typed transforms. |
 | [`mesh`](https://docs.rs/ascirox/latest/ascirox/mesh/) | Build indexed triangles and validate geometry. |
 | [`camera`](https://docs.rs/ascirox/latest/ascirox/camera/) | Position the camera and project world coordinates into clip space. |
+| [`lighting`](https://github.com/Rinneway/ascirox/tree/main/src/lighting) | Compute surface brightness from a directional light and an ambient floor. |
 | [`renderer`](https://docs.rs/ascirox/latest/ascirox/renderer/) | Draw meshes, test depth and read the finished frame. |
 
 Coordinates use `f32`. The library uses `f64` for intermediate calculations
 such as dot products, surface normals and screen-space edge tests.
+
+<details>
+<summary>Shade a mesh in the rotation demo</summary>
+
+The repository checkout includes flat shading. The published `0.2.4` crate
+supports wireframes and constant fills only.
+
+In [the demo](https://github.com/Rinneway/ascirox/blob/main/examples/rotation/main.rs),
+`Demo::new` creates a `DirectionalLight` and a `GlyphRamp` once. The light
+direction points from the surface toward the source in world space. Raise
+the ambient value from `0.0` to `0.2` to brighten faces pointing away from it.
+
+To change the shades, replace `GlyphRamp::default()` with
+`GlyphRamp::new(".:-=+*#@")?`. Order the characters from darkest to brightest
+for your terminal. A space still hides geometry behind it.
+
+`pass.draw_lit_mesh(&mesh, &transform, &self.light, &self.ramp)?`
+selects one glyph per triangle. Adjacent triangles share positions and can
+have different shades. Reversing a triangle's winding flips its normal.
+
+</details>
 
 <details>
 <summary>Share a depth buffer across draws and handle errors</summary>
