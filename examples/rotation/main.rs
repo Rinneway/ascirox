@@ -13,9 +13,8 @@ use std::time::{Duration, Instant};
 use ascirox::camera::{Camera, Perspective};
 use ascirox::lighting::DirectionalLight;
 use ascirox::math::{Direction, LocalSpace, Point, Transform, UnitQuat, Vec3, WorldSpace};
-use ascirox::mesh::MeshError;
-use ascirox::renderer::{Glyph, GlyphRamp, RenderMode, Renderer, Viewport};
-use geometry::Face;
+use ascirox::mesh::{Mesh, MeshError};
+use ascirox::renderer::{Glyph, GlyphRamp, Renderer, Viewport};
 
 const WIDTH: usize = 76;
 const HEIGHT: usize = 22;
@@ -23,7 +22,7 @@ const SECONDS_PER_MODEL: u64 = 6;
 
 struct Model {
     name: &'static str,
-    faces: Vec<Face>,
+    mesh: Mesh,
     rotation: fn(f32) -> UnitQuat,
 }
 
@@ -31,7 +30,7 @@ fn models() -> Result<[Model; 3], MeshError> {
     Ok([
         Model {
             name: "01 / 03    CUBE",
-            faces: geometry::cube()?,
+            mesh: geometry::cube()?,
             // Spin first, then tilt the whole cube so the top stays visible.
             rotation: |t| {
                 UnitQuat::rotation_x(0.52 + 0.14 * t.sin()).unwrap()
@@ -40,12 +39,12 @@ fn models() -> Result<[Model; 3], MeshError> {
         },
         Model {
             name: "02 / 03    TORUS",
-            faces: geometry::torus()?,
+            mesh: geometry::torus()?,
             rotation: |t| UnitQuat::from_euler(0.65 + t, 0.18, 0.5 * t - 0.5).unwrap(),
         },
         Model {
             name: "03 / 03    TREFOIL KNOT",
-            faces: geometry::trefoil()?,
+            mesh: geometry::trefoil()?,
             rotation: |t| UnitQuat::from_euler(0.15 + 0.48 * t.sin(), 0.44 * t.sin(), t).unwrap(),
         },
     ])
@@ -85,17 +84,7 @@ impl Demo {
         .unwrap();
 
         let mut pass = self.renderer.begin_frame(&self.camera, Glyph::SPACE);
-        for face in &model.faces {
-            let Some(normal) = face.world_normal(&transform) else {
-                continue;
-            };
-            let brightness = self.light.brightness(normal);
-            let glyph = self
-                .ramp
-                .sample(brightness)
-                .ok_or("face brightness must be finite")?;
-            pass.draw_mesh(&face.mesh, &transform, RenderMode::Solid, glyph)?;
-        }
+        pass.draw_lit_mesh(&model.mesh, &transform, &self.light, &self.ramp)?;
 
         for row in pass.finish()?.rows() {
             output.extend(row.iter().map(|g| g.as_byte()));

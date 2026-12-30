@@ -3,21 +3,45 @@ use std::collections::HashSet;
 use super::*;
 
 #[test]
-fn tube_faces_share_edges_including_both_seams() {
-    for (faces, sides) in [
-        (geometry::torus().unwrap(), 16),
-        (geometry::trefoil().unwrap(), 12),
+fn models_share_vertices_and_close_every_edge_including_both_tube_seams() {
+    for (mesh, vertices, triangles) in [
+        (geometry::cube().unwrap(), 8, 12),
+        (geometry::torus().unwrap(), 48 * 16, 2 * 48 * 16),
+        (geometry::trefoil().unwrap(), 96 * 12, 2 * 96 * 12),
     ] {
-        assert!(!faces.is_empty());
-        for (i, face) in faces.iter().enumerate() {
-            let corners = face.mesh.positions();
-            let next_ring = faces[(i + sides) % faces.len()].mesh.positions();
-            let next_side = faces[i / sides * sides + (i + 1) % sides].mesh.positions();
-            assert_eq!(corners[1], next_ring[0]);
-            assert_eq!(corners[2], next_ring[3]);
-            assert_eq!(corners[3], next_side[0]);
-            assert_eq!(corners[2], next_side[1]);
+        assert_eq!(mesh.positions().len(), vertices);
+        assert_eq!(mesh.triangles().len(), triangles);
+        let mut used = HashSet::new();
+        let mut edges = HashSet::new();
+        for face in mesh.triangles() {
+            let [a, b, c] = face.indices();
+            used.extend([a, b, c]);
+            for edge in [(a, b), (b, c), (c, a)] {
+                assert!(edges.insert(edge), "repeated directed edge {edge:?}");
+            }
         }
+        assert_eq!(used.len(), vertices);
+        for &(a, b) in &edges {
+            assert!(edges.contains(&(b, a)), "open edge ({a}, {b})");
+        }
+    }
+}
+
+#[test]
+fn closed_models_have_outward_winding() {
+    for model in models().unwrap() {
+        // Each oriented triangle contributes a signed tetrahedron relative
+        // to the origin. Their volumes sum to a positive value for outward faces.
+        let mut volume_times_six = 0.0;
+        for i in 0..model.mesh.triangles().len() {
+            let [a, b, c] = model
+                .mesh
+                .triangle_positions(i)
+                .unwrap()
+                .map(|p| p.to_vec3());
+            volume_times_six += f64::from(a.dot(b.cross(c)));
+        }
+        assert!(volume_times_six > 0.0, "{}", model.name);
     }
 }
 
@@ -48,17 +72,17 @@ fn all_models_use_the_selected_ramp() {
 }
 
 #[test]
-fn world_normals_follow_rotation_and_ignore_translation() {
-    let faces = geometry::cube().unwrap();
-    let turn = UnitQuat::rotation_z(std::f32::consts::FRAC_PI_2).unwrap();
-    let transform = Transform::from_trs(
-        Direction::new(1e8, -1e8, 1e8),
-        turn,
-        Vec3::new(2.0, 3.0, 0.5),
-    )
-    .unwrap();
-    let normal = faces[0].world_normal(&transform).unwrap();
-    assert!((normal.to_vec3() - Vec3::Y).length() < 1e-6);
+fn opposite_lights_swap_the_shades_of_the_two_visible_cube_faces() {
+    let mut demo = Demo::new().unwrap();
+    demo.models[0].rotation = |_| UnitQuat::rotation_y(FRAC_PI_4).unwrap();
+    demo.ramp = GlyphRamp::new(".#").unwrap();
+    for (x, left, right) in [(1.0, b'.', b'#'), (-1.0, b'#', b'.')] {
+        demo.light = DirectionalLight::new(Direction::new(x, 0.0, 0.0), 0.0).unwrap();
+        let frame = snapshot(&mut demo, 0);
+        let row = frame.lines().nth(HEIGHT / 2).unwrap().as_bytes();
+        assert_eq!(row[WIDTH / 2 - 1], left);
+        assert_eq!(row[WIDTH / 2], right);
+    }
 }
 
 #[test]
