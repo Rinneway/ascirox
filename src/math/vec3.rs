@@ -61,19 +61,22 @@ impl Vec3 {
 
     /// Returns the scalar product of the two vectors.
     pub fn dot(self, other: Self) -> f32 {
+        self.dot_f64(other) as f32
+    }
+
+    pub(crate) fn dot_f64(self, other: Self) -> f64 {
         let [ax, ay, az] = self.to_f64_array();
         let [bx, by, bz] = other.to_f64_array();
         let (x, y, z) = (ax * bx, ay * by, az * bz);
 
         // Add the smallest term last so it survives cancellation of the other two.
-        let sum = if x.abs() <= y.abs() && x.abs() <= z.abs() {
+        if x.abs() <= y.abs() && x.abs() <= z.abs() {
             (y + z) + x
         } else if y.abs() <= z.abs() {
             (x + z) + y
         } else {
             (x + y) + z
-        };
-        sum as f32
+        }
     }
 
     /// Returns the right-handed cross product. For example, X cross Y is Z.
