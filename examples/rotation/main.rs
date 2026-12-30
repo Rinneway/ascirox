@@ -15,13 +15,12 @@ use ascirox::math::{
     Direction, Direction3, LocalSpace, Point, Transform, UnitQuat, Vec3, WorldSpace,
 };
 use ascirox::mesh::MeshError;
-use ascirox::renderer::{Glyph, RenderMode, Renderer, Viewport};
+use ascirox::renderer::{Glyph, GlyphRamp, RenderMode, Renderer, Viewport};
 use geometry::Face;
 
 const WIDTH: usize = 76;
 const HEIGHT: usize = 22;
 const SECONDS_PER_MODEL: u64 = 6;
-const SHADES: &[u8] = b":-=+*ox%#@";
 
 struct Model {
     name: &'static str,
@@ -57,6 +56,7 @@ struct Demo {
     models: [Model; 3],
     camera: Camera<Perspective>,
     renderer: Renderer,
+    ramp: GlyphRamp,
 }
 
 impl Demo {
@@ -67,6 +67,7 @@ impl Demo {
             models: models()?,
             camera: Camera::from_pose(Point::new(0.0, 0.0, 0.0), UnitQuat::IDENTITY, lens)?,
             renderer: Renderer::new(grid)?,
+            ramp: GlyphRamp::default(),
         })
     }
 
@@ -89,14 +90,12 @@ impl Demo {
             .to_vec3();
         let mut pass = self.renderer.begin_frame(&self.camera, Glyph::SPACE);
         for face in &model.faces {
-            let brightness = face.normal.to_vec3().dot(light).clamp(0.0, 1.0);
-            let shade = (brightness * (SHADES.len() - 1) as f32).round() as usize;
-            pass.draw_mesh(
-                &face.mesh,
-                &transform,
-                RenderMode::Solid,
-                Glyph::new(SHADES[shade])?,
-            )?;
+            let brightness = face.normal.to_vec3().dot(light);
+            let glyph = self
+                .ramp
+                .sample(brightness)
+                .ok_or("face brightness must be finite")?;
+            pass.draw_mesh(&face.mesh, &transform, RenderMode::Solid, glyph)?;
         }
 
         for row in pass.finish()?.rows() {

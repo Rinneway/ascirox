@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use super::*;
 
 #[test]
@@ -25,6 +27,26 @@ fn snapshot(demo: &mut Demo, seconds: u64) -> String {
     String::from_utf8(bytes).unwrap()
 }
 
+fn shade_count(image: &[u8]) -> usize {
+    image
+        .iter()
+        .filter(|byte| !byte.is_ascii_whitespace())
+        .collect::<HashSet<_>>()
+        .len()
+}
+
+#[test]
+fn all_models_use_the_selected_ramp() {
+    let mut demo = Demo::new().unwrap();
+    demo.ramp = GlyphRamp::new("!").unwrap();
+    for i in 0..demo.models.len() {
+        let frame = snapshot(&mut demo, i as u64 * SECONDS_PER_MODEL);
+        let image = &frame.as_bytes()[..HEIGHT * (WIDTH + 1)];
+        assert!(image.contains(&b'!'));
+        assert!(image.iter().all(|b| matches!(b, b'!' | b' ' | b'\n')));
+    }
+}
+
 #[test]
 fn every_model_rotates_and_has_multiple_shades() {
     let mut demo = Demo::new().unwrap();
@@ -37,7 +59,7 @@ fn every_model_rotates_and_has_multiple_shades() {
         assert!(rows.iter().all(|row| row.len() == WIDTH));
         assert!(rows[HEIGHT].trim_end().ends_with(name));
         let image = &first.as_bytes()[..HEIGHT * (WIDTH + 1)];
-        assert!(SHADES.iter().filter(|g| image.contains(g)).count() >= 3);
+        assert!(shade_count(image) >= 3);
         assert_ne!(image, &second.as_bytes()[..image.len()]);
     }
 }
@@ -51,7 +73,7 @@ fn cube_keeps_contrasting_faces_throughout_the_turn() {
         demo.draw(Duration::from_millis(step * 100), &mut bytes)
             .unwrap();
         let image = &bytes[..HEIGHT * (WIDTH + 1)];
-        assert!(SHADES.iter().filter(|g| image.contains(g)).count() >= 2);
+        assert!(shade_count(image) >= 2);
     }
 }
 
