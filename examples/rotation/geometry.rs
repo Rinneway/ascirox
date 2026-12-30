@@ -3,7 +3,10 @@ use std::f32::consts::TAU;
 use ascirox::math::{Point3, Vec3};
 use ascirox::mesh::{Mesh, MeshError, Triangle};
 
-fn push_quad(triangles: &mut Vec<Triangle>, [a, b, c, d]: [u32; 4]) -> Result<(), MeshError> {
+pub(super) fn push_quad(
+    triangles: &mut Vec<Triangle>,
+    [a, b, c, d]: [u32; 4],
+) -> Result<(), MeshError> {
     triangles.push(Triangle::new([a, b, c])?);
     triangles.push(Triangle::new([a, c, d])?);
     Ok(())

@@ -11,34 +11,36 @@ fn models_share_vertices_and_close_every_edge_including_both_tube_seams() {
     ] {
         assert_eq!(mesh.positions().len(), vertices);
         assert_eq!(mesh.triangles().len(), triangles);
-        let mut used = HashSet::new();
-        let mut edges = HashSet::new();
-        for face in mesh.triangles() {
-            let [a, b, c] = face.indices();
-            used.extend([a, b, c]);
-            for edge in [(a, b), (b, c), (c, a)] {
-                assert!(edges.insert(edge), "repeated directed edge {edge:?}");
-            }
+        assert_closed(&mesh);
+    }
+    assert_closed(&tesseract::mesh(FRAC_PI_4).unwrap());
+}
+
+fn assert_closed(mesh: &Mesh) {
+    let mut used = HashSet::new();
+    let mut edges = HashSet::new();
+    for face in mesh.triangles() {
+        let [a, b, c] = face.indices();
+        used.extend([a, b, c]);
+        for edge in [(a, b), (b, c), (c, a)] {
+            assert!(edges.insert(edge), "repeated directed edge {edge:?}");
         }
-        assert_eq!(used.len(), vertices);
-        for &(a, b) in &edges {
-            assert!(edges.contains(&(b, a)), "open edge ({a}, {b})");
-        }
+    }
+    assert_eq!(used.len(), mesh.positions().len());
+    for &(a, b) in &edges {
+        assert!(edges.contains(&(b, a)), "open edge ({a}, {b})");
     }
 }
 
 #[test]
 fn closed_models_have_outward_winding() {
     for model in models().unwrap() {
+        let mesh = model.mesh(0.0).unwrap();
         // Each oriented triangle contributes a signed tetrahedron relative
         // to the origin. Their volumes sum to a positive value for outward faces.
         let mut volume_times_six = 0.0;
-        for i in 0..model.mesh.triangles().len() {
-            let [a, b, c] = model
-                .mesh
-                .triangle_positions(i)
-                .unwrap()
-                .map(|p| p.to_vec3());
+        for i in 0..mesh.triangles().len() {
+            let [a, b, c] = mesh.triangle_positions(i).unwrap().map(|p| p.to_vec3());
             volume_times_six += f64::from(a.dot(b.cross(c)));
         }
         assert!(volume_times_six > 0.0, "{}", model.name);
@@ -111,7 +113,10 @@ fn full_ambient_light_preserves_coverage_and_selects_the_brightest_glyph() {
 #[test]
 fn every_model_rotates_and_has_multiple_shades() {
     let mut demo = Demo::new().unwrap();
-    for (i, name) in ["CUBE", "TORUS", "TREFOIL KNOT"].iter().enumerate() {
+    for (i, name) in ["CUBE", "TORUS", "TREFOIL KNOT", "TESSERACT (4D -> 3D)"]
+        .iter()
+        .enumerate()
+    {
         let start = i as u64 * SECONDS_PER_MODEL;
         let first = snapshot(&mut demo, start);
         let second = snapshot(&mut demo, start + 1);
@@ -135,6 +140,26 @@ fn cube_keeps_contrasting_faces_throughout_the_turn() {
             .unwrap();
         let image = &bytes[..HEIGHT * (WIDTH + 1)];
         assert!(shade_count(image) >= 2);
+    }
+}
+
+#[test]
+fn the_tesseract_stays_visible_and_clear_of_the_frame_border() {
+    let mut demo = Demo::new().unwrap();
+    let start = Duration::from_secs(3 * SECONDS_PER_MODEL);
+    let mut bytes = Vec::new();
+    for step in 0..SECONDS_PER_MODEL * FPS {
+        bytes.clear();
+        let time = start + Duration::from_secs_f64(step as f64 / FPS as f64);
+        demo.draw(time, &mut bytes).unwrap();
+        let image = &bytes[..HEIGHT * (WIDTH + 1)];
+        assert!(shade_count(image) >= 3, "frame {step}");
+        for (y, row) in image.chunks_exact(WIDTH + 1).enumerate() {
+            if y == 0 || y == HEIGHT - 1 {
+                assert_eq!(&row[..WIDTH], &[b' '; WIDTH], "frame {step}");
+            }
+            assert_eq!((row[0], row[WIDTH - 1]), (b' ', b' '), "frame {step}");
+        }
     }
 }
 

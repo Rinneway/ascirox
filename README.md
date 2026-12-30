@@ -45,14 +45,19 @@ Use a monospaced font in an ANSI terminal with at least 80 columns and
 <details>
 <summary>Animation and still frames</summary>
 
-The preview above shows the three models side by side. The terminal example
-cycles through them one at a time. It builds one indexed mesh per model
-at startup. Each frame, the example computes a rotation from elapsed time
-and calls `draw_lit_mesh` once for the active model.
+The terminal demo cycles through the cube, torus and trefoil knot shown
+above, then a **tesseract** (a four-dimensional hypercube). The tesseract
+appears 18 seconds into the 24-second loop.
+
+The first three meshes are built once. The [tesseract](https://github.com/Rinneway/ascirox/blob/main/examples/rotation/tesseract.rs)
+rotates its 16 corners in the XW plane and projects them into 3D. The
+fourth coordinate controls perspective. The two layers at `w = ±1` start
+as nested cubes. Each frame, the demo connects the projected corners
+with 32 thin rods so the inner edges remain visible.
 
 The renderer projects each shared vertex once per draw. A fixed light
 and a ramp of ASCII characters give each triangle its shade. The example
-handles timing and terminal output.
+calls `draw_lit_mesh` once per frame and handles timing and terminal output.
 
 Redirect the demo to a file or pipe to get one still per model without
 terminal escape sequences. For a single scene, run the
@@ -151,7 +156,7 @@ To change the shades, replace `GlyphRamp::default()` with
 `GlyphRamp::new(".:-=+*#@")?`. Order the characters from darkest to brightest
 for your terminal. A space still hides geometry behind it.
 
-`pass.draw_lit_mesh(&model.mesh, &transform, &self.light, &self.ramp)?`
+`pass.draw_lit_mesh(&mesh, &transform, &self.light, &self.ramp)?`
 selects one glyph per triangle. Adjacent triangles share positions and can
 have different shades. Reversing a triangle's winding flips its normal.
 
