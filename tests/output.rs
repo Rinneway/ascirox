@@ -4,7 +4,7 @@ use std::io::{self, ErrorKind, Write};
 use ascirox::camera::{Camera, Perspective};
 use ascirox::math::{Direction, Point, Point3, Transform, UnitQuat};
 use ascirox::mesh::{Mesh, Triangle};
-use ascirox::output::write_frame;
+use ascirox::output::{terminal_size, write_frame};
 use ascirox::renderer::{Frame, Glyph, RenderMode, Renderer, Viewport};
 
 fn camera() -> Camera<Perspective> {
@@ -17,6 +17,23 @@ fn background(renderer: &mut Renderer, byte: u8) -> Frame<'_> {
         .begin_frame(&camera(), Glyph::new(byte).unwrap())
         .finish()
         .unwrap()
+}
+
+#[test]
+fn terminal_size_uses_standard_output() {
+    use std::io::IsTerminal;
+
+    if !cfg!(any(target_os = "windows", target_os = "linux")) {
+        assert_eq!(terminal_size().unwrap_err().kind(), ErrorKind::Unsupported);
+    } else if !io::stdout().is_terminal() {
+        assert!(terminal_size().unwrap_err().raw_os_error().is_some());
+    } else {
+        // A newly attached pseudoterminal can report a zero-sized grid.
+        match terminal_size() {
+            Ok((columns, rows)) => assert!(columns > 0 && rows > 0),
+            Err(error) => assert_eq!(error.kind(), ErrorKind::InvalidData),
+        }
+    }
 }
 
 #[test]

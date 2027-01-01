@@ -10,4 +10,8 @@ categories = ["graphics", "rendering"]
 license = "zlib-acknowledgement"
 include = ["/src/**", "/tests/**", "/examples/**", "/README.md", "/LICENSE", "/Cargo.lock"]
 
-[dependencies]
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-sys = { version = "0.101", features = ["Win32_System_Console"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"

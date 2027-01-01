@@ -10,7 +10,7 @@
 
 <p align="center">
   <strong>Ascirox renders 3D meshes into ASCII characters.</strong><br>
-  A CPU renderer for Rust with no dependencies.
+  A CPU renderer written in Rust.
 </p>
 
 <picture>
@@ -47,6 +47,10 @@ gh repo clone Rinneway/ascirox
 cd ascirox
 cargo run --release --example rotation
 ```
+
+When building this checkout, Cargo automatically includes `windows-sys` on
+Windows and `libc` on Linux. These bindings are required on their respective
+targets, even with `--no-default-features`. No separate installation is needed.
 
 Use a monospaced font in an ANSI terminal. Each frame occupies 100 columns
 and 40 rows, plus a caption. Allow at least 101 columns and 42 rows to
@@ -149,7 +153,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 | [`camera`](https://docs.rs/ascirox/0.3.0-alpha.1/ascirox/camera/) | Position the camera and project world coordinates into clip space. |
 | [`lighting`](https://docs.rs/ascirox/0.3.0-alpha.1/ascirox/lighting/) | Compute surface brightness from a directional light and an ambient floor. |
 | [`renderer`](https://docs.rs/ascirox/0.3.0-alpha.1/ascirox/renderer/) | Draw meshes, map brightness to glyphs, test depth and read the finished frame. |
-| [`output`](https://github.com/Rinneway/ascirox/blob/main/src/output.rs) | Write plain ASCII to a terminal, file or byte buffer (repository checkout only). |
+| [`output`](https://github.com/Rinneway/ascirox/blob/main/src/output.rs) | Read the terminal size and write plain ASCII to a terminal, file or byte buffer (repository checkout only). |
 
 Coordinates use `f32`. The library uses `f64` for intermediate calculations
 such as dot products, surface normals and screen-space edge tests.
@@ -181,6 +185,28 @@ one glyph per triangle, even when clipping splits it into several pieces.
 Order the ramp from darkest to brightest for your terminal. A space still
 hides geometry behind it. The [rotation demo](https://github.com/Rinneway/ascirox/blob/main/examples/rotation/main.rs)
 uses `GlyphRamp::default()` and zero ambient light.
+
+</details>
+
+<details>
+<summary>Size a frame to fit the terminal (repository checkout only)</summary>
+
+`terminal_size()` reads the visible columns and rows of standard output on
+Windows and Linux. It leaves terminal settings unchanged and returns an
+error for redirected output. Choose a fallback grid for files and pipes.
+
+```rust
+use ascirox::output::terminal_size;
+use ascirox::renderer::Viewport;
+
+let (columns, rows) = terminal_size().unwrap_or((80, 24));
+let grid = Viewport::new(columns, rows).unwrap();
+assert_eq!((grid.width(), grid.height()), (columns, rows));
+```
+
+Reserve any rows you need for captions before creating the viewport.
+When the dimensions change, resize the renderer and update the camera
+projection with the new aspect ratio.
 
 </details>
 
