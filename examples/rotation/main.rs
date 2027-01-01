@@ -16,6 +16,7 @@ use ascirox::camera::{Camera, Perspective};
 use ascirox::lighting::DirectionalLight;
 use ascirox::math::{Direction, LocalSpace, Point, Transform, UnitQuat, Vec3, WorldSpace};
 use ascirox::mesh::{Mesh, MeshError};
+use ascirox::output::write_frame;
 use ascirox::renderer::{Glyph, GlyphRamp, Renderer, Viewport};
 
 const WIDTH: usize = 100;
@@ -112,10 +113,7 @@ impl Demo {
         let mut pass = self.renderer.begin_frame(&self.camera, Glyph::SPACE);
         pass.draw_lit_mesh(&mesh, &transform, &self.light, &self.ramp)?;
 
-        for row in pass.finish()?.rows() {
-            output.extend(row.iter().map(|g| g.as_byte()));
-            output.push(b'\n');
-        }
+        write_frame(output, pass.finish()?)?;
         writeln!(output, "{:^WIDTH$}", model.name)?;
         Ok(())
     }

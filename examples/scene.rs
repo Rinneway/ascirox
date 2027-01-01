@@ -7,6 +7,7 @@ use std::io::{self, Write};
 use ascirox::camera::{Camera, Perspective};
 use ascirox::math::{Direction, LocalSpace, Point, Point3, Transform, UnitQuat, Vec3, WorldSpace};
 use ascirox::mesh::{Mesh, Triangle};
+use ascirox::output::write_frame;
 use ascirox::renderer::{Glyph, RenderMode, Renderer, Viewport};
 
 fn main() -> Result<(), Box<dyn Error>> {
@@ -60,13 +61,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
 
     let frame = pass.finish()?;
-    let mut output = io::BufWriter::new(io::stdout().lock());
-    for row in frame.rows() {
-        for glyph in row {
-            output.write_all(&[glyph.as_byte()])?;
-        }
-        writeln!(output)?;
-    }
+    let mut output = io::stdout().lock();
+    write_frame(&mut output, frame)?;
     output.flush()?;
     Ok(())
 }
