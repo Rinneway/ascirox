@@ -1,8 +1,8 @@
 [package]
 name = "ascirox"
-version = "0.2.4"
+version = "0.3.0-alpha.1"
 edition = "2024"
-description = "A software 3D renderer for ASCII wireframes and filled meshes"
+description = "A CPU renderer for 3D ASCII wireframes, solid fills and flat-shaded meshes"
 repository = "https://github.com/Rinneway/ascirox"
 readme = "README.md"
 keywords = ["ascii", "terminal", "3d", "renderer", "rasterizer"]

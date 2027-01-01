@@ -19,15 +19,24 @@
 </picture>
 
 Mix wireframes and filled triangles in the same frame. Ascirox clips them
-to the camera's view and keeps the nearest glyph in each cell. You can
-print the rows, save them to a file or read the cells in memory.
+to the camera's view and keeps the nearest glyph in each cell. The
+`0.3.0-alpha.1` preview adds flat shading with a directional light and a
+customizable sequence of ASCII characters.
 
 ## Quick start
 
-In Bash or PowerShell, add Ascirox from your Rust project's directory.
+For the stable release, run this in your Rust project's directory using
+Bash or PowerShell.
 
 ```sh
 cargo add ascirox
+```
+
+To try [flat shading](https://docs.rs/ascirox/0.3.0-alpha.1/ascirox/renderer/struct.RenderPass.html#method.draw_lit_mesh),
+pin the alpha explicitly. Its API may change before `0.3.0`.
+
+```sh
+cargo add "ascirox@=0.3.0-alpha.1"
 ```
 
 To try the [rotation demo](https://github.com/Rinneway/ascirox/tree/main/examples/rotation)
@@ -39,8 +48,10 @@ cd ascirox
 cargo run --release --example rotation
 ```
 
-Use a monospaced font in an ANSI terminal with at least 80 columns and
-24 rows. The demo shows each model for six seconds. Press `Ctrl+C` to stop.
+Use a monospaced font in an ANSI terminal. Each frame occupies 100 columns
+and 40 rows, plus a caption. Allow at least 101 columns and 42 rows to
+avoid wrapping or scrolling. Each model runs for six seconds. Press
+`Ctrl+C` to stop.
 
 <details>
 <summary>Animation and still frames</summary>
@@ -132,33 +143,42 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 | Module | What it does |
 | --- | --- |
-| [`math`](https://docs.rs/ascirox/latest/ascirox/math/) | Work with points, directions, matrices, quaternions and typed transforms. |
-| [`mesh`](https://docs.rs/ascirox/latest/ascirox/mesh/) | Build indexed triangles and validate geometry. |
-| [`camera`](https://docs.rs/ascirox/latest/ascirox/camera/) | Position the camera and project world coordinates into clip space. |
-| [`lighting`](https://github.com/Rinneway/ascirox/tree/main/src/lighting) | Compute surface brightness from a directional light and an ambient floor. |
-| [`renderer`](https://docs.rs/ascirox/latest/ascirox/renderer/) | Draw meshes, test depth and read the finished frame. |
+| [`math`](https://docs.rs/ascirox/0.3.0-alpha.1/ascirox/math/) | Work with points, directions, matrices, quaternions and typed transforms. |
+| [`mesh`](https://docs.rs/ascirox/0.3.0-alpha.1/ascirox/mesh/) | Build indexed triangles and validate geometry. |
+| [`camera`](https://docs.rs/ascirox/0.3.0-alpha.1/ascirox/camera/) | Position the camera and project world coordinates into clip space. |
+| [`lighting`](https://docs.rs/ascirox/0.3.0-alpha.1/ascirox/lighting/) | Compute surface brightness from a directional light and an ambient floor. |
+| [`renderer`](https://docs.rs/ascirox/0.3.0-alpha.1/ascirox/renderer/) | Draw meshes, map brightness to glyphs, test depth and read the finished frame. |
 
 Coordinates use `f32`. The library uses `f64` for intermediate calculations
 such as dot products, surface normals and screen-space edge tests.
 
 <details>
-<summary>Shade a mesh in the rotation demo</summary>
+<summary>Shade a mesh with a directional light (0.3.0-alpha.1)</summary>
 
-The repository checkout includes flat shading. The published `0.2.4` crate
-supports wireframes and constant fills only.
+To shade the near triangle in the frame example, add these lines before
+`begin_frame`. Reuse the light and ramp across frames.
 
-In [the demo](https://github.com/Rinneway/ascirox/blob/main/examples/rotation/main.rs),
-`Demo::new` creates a `DirectionalLight` and a `GlyphRamp` once. The light
-direction points from the surface toward the source in world space. Raise
-the ambient value from `0.0` to `0.2` to brighten faces pointing away from it.
+```rust
+use ascirox::lighting::DirectionalLight;
+use ascirox::renderer::GlyphRamp;
 
-To change the shades, replace `GlyphRamp::default()` with
-`GlyphRamp::new(".:-=+*#@")?`. Order the characters from darkest to brightest
-for your terminal. A space still hides geometry behind it.
+let direction = ascirox::math::Direction::new(-0.48, 0.6, 0.64);
+let light = DirectionalLight::new(direction, 0.2).unwrap();
+let ramp = GlyphRamp::new(".:-=+*#@").unwrap();
+```
 
-`pass.draw_lit_mesh(&mesh, &transform, &self.light, &self.ramp)?`
-selects one glyph per triangle. Adjacent triangles share positions and can
-have different shades. Reversing a triangle's winding flips its normal.
+Replace the first `pass.draw_mesh(...)` call with
+`pass.draw_lit_mesh(&mesh, &near, &light, &ramp)?;`. The wireframe and
+the shaded triangle still share one depth buffer.
+
+The light direction points from the surface toward the source in world
+space. A triangle facing away receives only the ambient brightness
+(`0.2` here). Reversing its winding flips its normal. The renderer selects
+one glyph per triangle, even when clipping splits it into several pieces.
+
+Order the ramp from darkest to brightest for your terminal. A space still
+hides geometry behind it. The [rotation demo](https://github.com/Rinneway/ascirox/blob/main/examples/rotation/main.rs)
+uses `GlyphRamp::default()` and zero ambient light.
 
 </details>
 
