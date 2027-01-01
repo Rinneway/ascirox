@@ -1,8 +1,22 @@
-//! Write rendered frames to byte streams.
+//! Query the terminal grid and write rendered frames to byte streams.
 
 use std::io::{self, Write};
 
 use crate::renderer::Frame;
+
+/// Returns the visible size of the terminal attached to standard output,
+/// in `(columns, rows)`. Both dimensions are positive.
+///
+/// Each call reads the current size without changing terminal settings.
+///
+/// # Errors
+///
+/// Returns an OS error if standard output is redirected or the query fails,
+/// [`io::ErrorKind::InvalidData`] for an empty or invalid grid, and
+/// [`io::ErrorKind::Unsupported`] on platforms other than Windows and Linux.
+pub fn terminal_size() -> io::Result<(usize, usize)> {
+    crate::platform::terminal_size()
+}
 
 /// Writes a frame as plain ASCII, from the top row to the bottom.
 ///

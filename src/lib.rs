@@ -5,4 +5,5 @@ pub mod lighting;
 pub mod math;
 pub mod mesh;
 pub mod output;
+mod platform;
 pub mod renderer;
