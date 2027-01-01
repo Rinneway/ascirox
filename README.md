@@ -68,7 +68,8 @@ with 32 thin rods so the inner edges remain visible.
 
 The renderer projects each shared vertex once per draw. A fixed light
 and a ramp of ASCII characters give each triangle its shade. The example
-calls `draw_lit_mesh` once per frame and handles timing and terminal output.
+calls `draw_lit_mesh` once per frame, writes the frame into a reusable byte
+buffer with `write_frame`, then appends the model name.
 
 Redirect the demo to a file or pipe to get one still per model without
 terminal escape sequences. For a single scene, run the
@@ -148,6 +149,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 | [`camera`](https://docs.rs/ascirox/0.3.0-alpha.1/ascirox/camera/) | Position the camera and project world coordinates into clip space. |
 | [`lighting`](https://docs.rs/ascirox/0.3.0-alpha.1/ascirox/lighting/) | Compute surface brightness from a directional light and an ambient floor. |
 | [`renderer`](https://docs.rs/ascirox/0.3.0-alpha.1/ascirox/renderer/) | Draw meshes, map brightness to glyphs, test depth and read the finished frame. |
+| [`output`](https://github.com/Rinneway/ascirox/blob/main/src/output.rs) | Write plain ASCII to a terminal, file or byte buffer (repository checkout only). |
 
 Coordinates use `f32`. The library uses `f64` for intermediate calculations
 such as dot products, surface normals and screen-space edge tests.
@@ -179,6 +181,30 @@ one glyph per triangle, even when clipping splits it into several pieces.
 Order the ramp from darkest to brightest for your terminal. A space still
 hides geometry behind it. The [rotation demo](https://github.com/Rinneway/ascirox/blob/main/examples/rotation/main.rs)
 uses `GlyphRamp::default()` and zero ambient light.
+
+</details>
+
+<details>
+<summary>Write a frame as plain ASCII (repository checkout only)</summary>
+
+Use `write_frame` with any `std::io::Write` destination. It preserves spaces,
+ends every row with one LF (`\n`) and adds no ANSI escape sequences.
+
+```rust
+use ascirox::output::write_frame;
+use ascirox::renderer::Frame;
+use std::io::{self, Write};
+
+fn print_frame(frame: Frame<'_>) -> io::Result<()> {
+    let mut stdout = io::stdout().lock();
+    write_frame(&mut stdout, frame)?;
+    stdout.flush()
+}
+```
+
+Pass `&mut Vec<u8>` to append a frame in memory. Call `clear()` on the vector
+before the next frame to reuse its capacity. The caller decides when to flush
+a buffered destination, for example after adding a caption.
 
 </details>
 
