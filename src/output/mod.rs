@@ -3,11 +3,13 @@
 mod ansi;
 mod buffer;
 mod plain;
+mod terminal;
 
 use std::io;
 
 pub use ansi::{CellPosition, write_ansi_frame};
 pub use plain::write_frame;
+pub use terminal::Terminal;
 
 /// Returns the visible size of the terminal attached to standard output,
 /// in `(columns, rows)`. Both dimensions are positive.

@@ -4,7 +4,7 @@ use std::io::{self, ErrorKind, Write};
 use ascirox::camera::{Camera, Perspective};
 use ascirox::math::{Direction, Point, Point3, Transform, UnitQuat};
 use ascirox::mesh::{Mesh, Triangle};
-use ascirox::output::{CellPosition, terminal_size, write_ansi_frame, write_frame};
+use ascirox::output::{CellPosition, Terminal, terminal_size, write_ansi_frame, write_frame};
 use ascirox::renderer::{Frame, Glyph, RenderMode, Renderer, Viewport};
 
 fn camera() -> Camera<Perspective> {
@@ -34,6 +34,33 @@ fn terminal_size_uses_standard_output() {
             Err(error) => assert_eq!(error.kind(), ErrorKind::InvalidData),
         }
     }
+}
+
+#[test]
+fn terminal_clears_only_when_the_frame_dimensions_change() {
+    let mut renderer = Renderer::new(Viewport::new(2, 2).unwrap()).unwrap();
+    let mut bytes = Vec::new();
+    let output: &mut dyn Write = &mut bytes;
+    let mut session = Terminal::enter(output).unwrap();
+    session.present(background(&mut renderer, b'#')).unwrap();
+    session.present(background(&mut renderer, b' ')).unwrap();
+    for (width, height) in [(1, 2), (1, 1), (3, 1)] {
+        renderer
+            .resize(Viewport::new(width, height).unwrap())
+            .unwrap();
+        session.present(background(&mut renderer, b'+')).unwrap();
+    }
+    session.finish().unwrap();
+    assert_eq!(
+        bytes,
+        b"\x1b[?1049h\x1b[?25l\x1b[2J\x1b[H\
+          \x1b[1;1H##\x1b[2;1H##\
+          \x1b[1;1H  \x1b[2;1H  \
+          \x1b[2J\x1b[1;1H+\x1b[2;1H+\
+          \x1b[2J\x1b[1;1H+\
+          \x1b[2J\x1b[1;1H+++\
+          \x1b[?25h\x1b[?1049l"
+    );
 }
 
 fn triangle_frame(renderer: &mut Renderer) -> Frame<'_> {
