@@ -1,4 +1,4 @@
-name: Publish to crates.io
+name: Publish to crates.io and PyPI
 
 on:
   release:
@@ -17,6 +17,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       publish: ${{ steps.release.outputs.publish }}
+      python: ${{ steps.source.outputs.python }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -24,6 +25,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Check release tag and source
+        id: source
         env:
           RELEASE_TAG: ${{ github.event.release.tag_name }}
           PRERELEASE: ${{ github.event.release.prerelease }}
@@ -47,6 +49,12 @@ jobs:
             echo "::error::The tag must point to the release commit on main."
             exit 1
           fi
+          # Debian uses ~ for prereleases. Older patch lines remain Rust-only.
+          if dpkg --compare-versions "${version/-/'~'}" ge '0.3.0~alpha.2'; then
+            echo "python=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "python=false" >> "$GITHUB_OUTPUT"
+          fi
       - name: Check whether this version is already published
         id: release
         shell: bash
@@ -57,7 +65,7 @@ jobs:
             --output /dev/null --write-out '%{http_code}' \
             "https://crates.io/api/v1/crates/ascirox/${GITHUB_REF_NAME#v}")
           case "$status" in
-            200) echo "This version is already on crates.io." ;;
+            200) echo "publish=false" >> "$GITHUB_OUTPUT" ;;
             404) echo "publish=true" >> "$GITHUB_OUTPUT" ;;
             *) echo "::error::crates.io returned HTTP $status."; exit 1 ;;
           esac
@@ -68,9 +76,17 @@ jobs:
           cargo +stable test --locked --example rotation
           cargo +stable publish --locked --registry crates-io --package ascirox --dry-run
 
-  publish:
+  python:
     needs: verify
-    if: needs.verify.outputs.publish == 'true'
+    if: needs.verify.outputs.python == 'true'
+    uses: ./.github/workflows/python.yml
+
+  publish:
+    needs: [verify, python]
+    if: >-
+      !cancelled() && needs.verify.result == 'success' &&
+      needs.verify.outputs.publish == 'true' &&
+      (needs.verify.outputs.python == 'false' || needs.python.result == 'success')
     runs-on: ubuntu-latest
     environment: crates-io
     permissions:
@@ -88,3 +104,26 @@ jobs:
         run: cargo +stable publish --locked --registry crates-io --package ascirox
         env:
           CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+
+  pypi:
+    needs: [verify, python, publish]
+    if: >-
+      !cancelled() && needs.verify.result == 'success' &&
+      needs.python.result == 'success' &&
+      (needs.publish.result == 'success' || needs.verify.outputs.publish == 'false')
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/project/ascirox/
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: python-*
+          merge-multiple: true
+          path: dist/
+      - name: Publish the tested distributions
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          skip-existing: true
