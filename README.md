@@ -154,6 +154,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 | [`lighting`](https://docs.rs/ascirox/0.3.0-alpha.1/ascirox/lighting/) | Compute surface brightness from a directional light and an ambient floor. |
 | [`renderer`](https://docs.rs/ascirox/0.3.0-alpha.1/ascirox/renderer/) | Draw meshes, map brightness to glyphs, test depth and read the finished frame. |
 | [`output`](https://github.com/Rinneway/ascirox/tree/main/src/output) | Fit frames to the terminal, write plain ASCII or display frames in an ANSI session (repository checkout only). |
+| [`input`](https://github.com/Rinneway/ascirox/tree/main/src/input) | Temporarily disable line editing and echo on standard input (repository checkout only). |
 
 Coordinates use `f32`. The library uses `f64` for intermediate calculations
 such as dot products, surface normals and screen-space edge tests.
@@ -341,6 +342,38 @@ shows the cursor, returns to the main screen and reports cleanup errors.
 If the session goes out of scope early, `Drop` attempts the same cleanup.
 The session leaves input modes alone. An unhandled Ctrl+C or other abrupt
 termination can skip cleanup, so arrange an orderly exit in your application.
+
+</details>
+
+<details>
+<summary>Manage terminal input on Windows and Linux (repository checkout only)</summary>
+
+`TerminalInput` changes the mode of standard input independently of
+`output::Terminal`. It leaves queued input, output settings and the
+terminal's existing Ctrl+C policy alone. It does not read keys or install
+signal handlers. Use one session at a time and give it exclusive access to
+the input mode.
+
+```rust
+use ascirox::input::TerminalInput;
+use std::io;
+
+fn with_input(run: impl FnOnce() -> io::Result<()>) -> io::Result<()> {
+    let input = TerminalInput::enter()?;
+    let result = run();
+    let restored = input.finish();
+    result.and(restored)
+}
+```
+
+On Linux, a terminal read can return zero bytes when no input is ready.
+On Windows, disabling line input still allows reads to wait for a key.
+Redirected input returns an I/O error. A second active session returns
+`AlreadyExists`.
+
+`finish()` reports restoration errors. Dropping the session early attempts
+the same restoration. An unhandled interrupt or forced exit can bypass
+cleanup. Use an orderly shutdown when running an interactive loop.
 
 </details>
 
