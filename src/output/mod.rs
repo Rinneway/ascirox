@@ -2,6 +2,8 @@
 
 mod ansi;
 mod buffer;
+#[cfg(test)]
+mod diff;
 mod plain;
 mod resize;
 mod terminal;
