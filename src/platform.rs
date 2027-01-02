@@ -1,5 +1,15 @@
 use std::io;
 
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "windows")]
+mod windows;
+
+#[cfg(target_os = "linux")]
+pub(crate) use linux::RawMode;
+#[cfg(target_os = "windows")]
+pub(crate) use windows::RawMode;
+
 #[cfg(all(test, any(target_os = "windows", target_os = "linux")))]
 mod tests;
 
@@ -66,4 +76,22 @@ fn linux_size(fd: std::os::fd::RawFd) -> io::Result<(usize, usize)> {
 #[cfg(not(any(target_os = "windows", target_os = "linux")))]
 pub(crate) fn terminal_size() -> io::Result<(usize, usize)> {
     Err(io::ErrorKind::Unsupported.into())
+}
+
+#[cfg(not(any(target_os = "windows", target_os = "linux")))]
+pub(crate) enum RawMode {}
+
+#[cfg(not(any(target_os = "windows", target_os = "linux")))]
+impl RawMode {
+    pub(crate) fn capture() -> io::Result<Self> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+
+    pub(crate) fn enable(&self) -> io::Result<()> {
+        match *self {}
+    }
+
+    pub(crate) fn restore(self) -> io::Result<()> {
+        match self {}
+    }
 }
