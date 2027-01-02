@@ -1,10 +1,12 @@
 //! Query the terminal grid and write rendered frames to byte streams.
 
+mod ansi;
 mod buffer;
 mod plain;
 
 use std::io;
 
+pub use ansi::{CellPosition, write_ansi_frame};
 pub use plain::write_frame;
 
 /// Returns the visible size of the terminal attached to standard output,

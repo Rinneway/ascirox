@@ -153,7 +153,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 | [`camera`](https://docs.rs/ascirox/0.3.0-alpha.1/ascirox/camera/) | Position the camera and project world coordinates into clip space. |
 | [`lighting`](https://docs.rs/ascirox/0.3.0-alpha.1/ascirox/lighting/) | Compute surface brightness from a directional light and an ambient floor. |
 | [`renderer`](https://docs.rs/ascirox/0.3.0-alpha.1/ascirox/renderer/) | Draw meshes, map brightness to glyphs, test depth and read the finished frame. |
-| [`output`](https://github.com/Rinneway/ascirox/tree/main/src/output) | Read the terminal size and write plain ASCII to a terminal, file or byte buffer (repository checkout only). |
+| [`output`](https://github.com/Rinneway/ascirox/tree/main/src/output) | Read the terminal size, write plain ASCII or position a frame with ANSI cursor commands (repository checkout only). |
 
 Coordinates use `f32`. The library uses `f64` for intermediate calculations
 such as dot products, surface normals and screen-space edge tests.
@@ -231,6 +231,32 @@ fn print_frame(frame: Frame<'_>) -> io::Result<()> {
 Pass `&mut Vec<u8>` to append a frame in memory. Call `clear()` on the vector
 before the next frame to reuse its capacity. The caller decides when to flush
 a buffered destination, for example after adding a caption.
+
+</details>
+
+<details>
+<summary>Position a frame in an ANSI terminal (repository checkout only)</summary>
+
+`CellPosition::new(x, y)` sets the top-left cell of a frame. Both coordinates
+start at zero. The example below leaves four columns on the left and two
+rows above the image.
+
+```rust
+use ascirox::output::{CellPosition, write_ansi_frame};
+use ascirox::renderer::Frame;
+use std::io::{self, Write};
+
+fn draw_panel(output: &mut impl Write, frame: Frame<'_>) -> io::Result<()> {
+    write_ansi_frame(output, frame, CellPosition::new(4, 2))?;
+    output.flush()
+}
+```
+
+`write_ansi_frame` positions the cursor before each row, preserves spaces
+and adds no line breaks. It checks that every cell fits within one-based
+ANSI coordinates 1 through 32,767 before writing. The caller checks the
+actual terminal size and leaves a spare column if the terminal wraps at
+the right edge. Use `write_frame` for plain files and pipes.
 
 </details>
 

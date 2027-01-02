@@ -4,7 +4,7 @@ use std::io::{self, ErrorKind, Write};
 use ascirox::camera::{Camera, Perspective};
 use ascirox::math::{Direction, Point, Point3, Transform, UnitQuat};
 use ascirox::mesh::{Mesh, Triangle};
-use ascirox::output::{terminal_size, write_frame};
+use ascirox::output::{CellPosition, terminal_size, write_ansi_frame, write_frame};
 use ascirox::renderer::{Frame, Glyph, RenderMode, Renderer, Viewport};
 
 fn camera() -> Camera<Perspective> {
@@ -36,9 +36,7 @@ fn terminal_size_uses_standard_output() {
     }
 }
 
-#[test]
-fn rows_keep_their_order_and_all_spaces_including_blank_lines() {
-    let mut renderer = Renderer::new(Viewport::new(5, 3).unwrap()).unwrap();
+fn triangle_frame(renderer: &mut Renderer) -> Frame<'_> {
     let mesh = Mesh::new(
         vec![
             Point3::new(-0.25, 0.9, 0.0),
@@ -52,8 +50,13 @@ fn rows_keep_their_order_and_all_spaces_including_blank_lines() {
     let mut pass = renderer.begin_frame(&camera(), Glyph::SPACE);
     pass.draw_mesh(&mesh, &model, RenderMode::Solid, Glyph::new(b'#').unwrap())
         .unwrap();
-    let frame = pass.finish().unwrap();
+    pass.finish().unwrap()
+}
 
+#[test]
+fn rows_keep_their_order_and_all_spaces_including_blank_lines() {
+    let mut renderer = Renderer::new(Viewport::new(5, 3).unwrap()).unwrap();
+    let frame = triangle_frame(&mut renderer);
     let mut output = b"before\n".to_vec();
     write_frame(&mut output, frame).unwrap();
     write_frame(&mut output, frame).unwrap();
@@ -138,9 +141,101 @@ fn a_failed_write_preserves_the_error_and_the_written_prefix() {
 #[test]
 fn a_full_destination_cannot_silently_truncate_a_frame() {
     let mut renderer = Renderer::new(Viewport::new(2, 1).unwrap()).unwrap();
+    let frame = background(&mut renderer, b'*');
     let mut bytes = [0; 2];
-    let error =
-        write_frame(&mut bytes.as_mut_slice(), background(&mut renderer, b'*')).unwrap_err();
+    let error = write_frame(&mut bytes.as_mut_slice(), frame).unwrap_err();
     assert_eq!(error.kind(), ErrorKind::WriteZero);
     assert_eq!(&bytes, b"**");
+
+    let mut command = [0; 6];
+    let error =
+        write_ansi_frame(&mut command.as_mut_slice(), frame, CellPosition::new(0, 0)).unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::WriteZero);
+    assert_eq!(&command, b"\x1b[1;1H");
+}
+
+#[test]
+fn ansi_positions_each_row_and_preserves_every_space_without_newlines() {
+    let mut renderer = Renderer::new(Viewport::new(5, 3).unwrap()).unwrap();
+    let frame = triangle_frame(&mut renderer);
+    let mut bytes = b"before".to_vec();
+    write_ansi_frame(&mut bytes, frame, CellPosition::new(10, 5)).unwrap();
+    assert_eq!(
+        bytes,
+        b"before\x1b[6;11H     \x1b[7;11H ##  \x1b[8;11H ### "
+    );
+}
+
+#[test]
+fn ansi_single_cell_includes_both_coordinate_limits() {
+    let mut renderer = Renderer::new(Viewport::new(1, 1).unwrap()).unwrap();
+    let frame = background(&mut renderer, b'~');
+    let mut bytes = Vec::new();
+    write_ansi_frame(&mut bytes, frame, CellPosition::new(0, 0)).unwrap();
+    write_ansi_frame(&mut bytes, frame, CellPosition::new(32766, 32766)).unwrap();
+    assert_eq!(bytes, b"\x1b[1;1H~\x1b[32767;32767H~");
+}
+
+#[test]
+fn ansi_checks_the_whole_rectangle_before_writing() {
+    let mut renderer = Renderer::new(Viewport::new(3, 2).unwrap()).unwrap();
+    let frame = background(&mut renderer, b'x');
+    let mut bytes = Vec::new();
+    write_ansi_frame(&mut bytes, frame, CellPosition::new(32764, 32765)).unwrap();
+    assert_eq!(bytes, b"\x1b[32766;32765Hxxx\x1b[32767;32765Hxxx");
+
+    for (x, y) in [(32765, 0), (0, 32766), (usize::MAX, 0), (0, usize::MAX)] {
+        let error = write_ansi_frame(&mut bytes, frame, CellPosition { x, y }).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::InvalidInput);
+        assert_eq!(bytes, b"\x1b[32766;32765Hxxx\x1b[32767;32765Hxxx");
+    }
+}
+
+#[test]
+fn ansi_rejects_oversized_frames_even_at_the_origin() {
+    for (width, height) in [(32768, 1), (1, 32768)] {
+        let mut renderer = Renderer::new(Viewport::new(width, height).unwrap()).unwrap();
+        let mut bytes = Vec::new();
+        let frame = background(&mut renderer, b'#');
+        let error = write_ansi_frame(&mut bytes, frame, CellPosition::new(0, 0)).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::InvalidInput);
+        assert!(bytes.is_empty());
+    }
+}
+
+#[test]
+fn ansi_keeps_commands_and_glyphs_intact_across_buffer_boundaries() {
+    // At width 4088 the second cursor sequence straddles the 4096-byte boundary.
+    for (width, height) in [(100, 40), (4088, 2), (4090, 1), (8193, 3)] {
+        let mut renderer = Renderer::new(Viewport::new(width, height).unwrap()).unwrap();
+        let mut bytes = Vec::new();
+        let frame = background(&mut renderer, b'@');
+        write_ansi_frame(&mut bytes, frame, CellPosition::new(0, 0)).unwrap();
+        let glyphs = "@".repeat(width);
+        let expected: String = (1..=height)
+            .map(|row| format!("\x1b[{row};1H{glyphs}"))
+            .collect();
+        assert_eq!(bytes, expected.as_bytes());
+    }
+}
+
+#[test]
+fn ansi_retries_short_writes_and_propagates_failures_inside_a_command() {
+    let mut renderer = Renderer::new(Viewport::new(2, 2).unwrap()).unwrap();
+    let frame = background(&mut renderer, b'*');
+    let origin = CellPosition::new(1, 2);
+    let mut writer = ShortWriter {
+        interrupted: false,
+        bytes: Vec::new(),
+        limit: usize::MAX,
+    };
+    let output: &mut dyn Write = &mut writer;
+    write_ansi_frame(output, frame, origin).unwrap();
+    assert_eq!(writer.bytes, b"\x1b[3;2H**\x1b[4;2H**");
+
+    writer.bytes.clear();
+    writer.limit = 10;
+    let error = write_ansi_frame(&mut writer, frame, origin).unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::BrokenPipe);
+    assert_eq!(writer.bytes, b"\x1b[3;2H**\x1b[");
 }
