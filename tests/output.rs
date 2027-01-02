@@ -4,7 +4,9 @@ use std::io::{self, ErrorKind, Write};
 use ascirox::camera::{Camera, Perspective};
 use ascirox::math::{Direction, Point, Point3, Transform, UnitQuat};
 use ascirox::mesh::{Mesh, Triangle};
-use ascirox::output::{CellPosition, Terminal, terminal_size, write_ansi_frame, write_frame};
+use ascirox::output::{
+    CellPosition, Terminal, available_frame_size, terminal_size, write_ansi_frame, write_frame,
+};
 use ascirox::renderer::{Frame, Glyph, RenderMode, Renderer, Viewport};
 
 fn camera() -> Camera<Perspective> {
@@ -37,7 +39,7 @@ fn terminal_size_uses_standard_output() {
 }
 
 #[test]
-fn terminal_clears_only_when_the_frame_dimensions_change() {
+fn terminal_clears_automatically_when_the_frame_dimensions_change() {
     let mut renderer = Renderer::new(Viewport::new(2, 2).unwrap()).unwrap();
     let mut bytes = Vec::new();
     let output: &mut dyn Write = &mut bytes;
@@ -63,7 +65,7 @@ fn terminal_clears_only_when_the_frame_dimensions_change() {
     );
 }
 
-fn triangle_frame(renderer: &mut Renderer) -> Frame<'_> {
+fn triangle_frame<'a>(renderer: &'a mut Renderer, camera: &Camera<Perspective>) -> Frame<'a> {
     let mesh = Mesh::new(
         vec![
             Point3::new(-0.25, 0.9, 0.0),
@@ -74,16 +76,54 @@ fn triangle_frame(renderer: &mut Renderer) -> Frame<'_> {
     )
     .unwrap();
     let model = Transform::translation(Direction::new(0.0, 0.0, -1.0)).unwrap();
-    let mut pass = renderer.begin_frame(&camera(), Glyph::SPACE);
+    let mut pass = renderer.begin_frame(camera, Glyph::SPACE);
     pass.draw_mesh(&mesh, &model, RenderMode::Solid, Glyph::new(b'#').unwrap())
         .unwrap();
     pass.finish().unwrap()
 }
 
 #[test]
+fn a_skipped_resize_clears_on_return_and_a_wider_grid_preserves_the_triangle() {
+    // Five columns of these cells are as wide as three rows are tall.
+    let grid = Viewport::with_cell_aspect(5, 3, 0.6).unwrap();
+    let mut renderer = Renderer::new(grid).unwrap();
+    let mut camera = camera();
+    let mut bytes = Vec::new();
+    let mut terminal = Terminal::enter(&mut bytes).unwrap();
+
+    for size in [(6, 4), (1, 4), (6, 1), (6, 4), (10, 4)] {
+        let Some((width, height)) = available_frame_size(size, 1) else {
+            terminal.invalidate();
+            continue;
+        };
+        let current = renderer.viewport();
+        if (width, height) != (current.width(), current.height()) {
+            let next = Viewport::with_cell_aspect(width, height, current.cell_aspect()).unwrap();
+            let lens = Perspective::new(FRAC_PI_2, next.aspect_ratio(), 0.1, 10.0).unwrap();
+            let updated = camera.with_lens(lens).unwrap();
+            renderer.resize(next).unwrap();
+            camera = updated;
+        }
+        terminal
+            .present(triangle_frame(&mut renderer, &camera))
+            .unwrap();
+    }
+    terminal.finish().unwrap();
+
+    assert_eq!(
+        bytes,
+        b"\x1b[?1049h\x1b[?25l\x1b[2J\x1b[H\
+          \x1b[1;1H     \x1b[2;1H ##  \x1b[3;1H ### \
+          \x1b[2J\x1b[1;1H     \x1b[2;1H ##  \x1b[3;1H ### \
+          \x1b[2J\x1b[1;1H         \x1b[2;1H   ##    \x1b[3;1H   ###   \
+          \x1b[?25h\x1b[?1049l"
+    );
+}
+
+#[test]
 fn rows_keep_their_order_and_all_spaces_including_blank_lines() {
     let mut renderer = Renderer::new(Viewport::new(5, 3).unwrap()).unwrap();
-    let frame = triangle_frame(&mut renderer);
+    let frame = triangle_frame(&mut renderer, &camera());
     let mut output = b"before\n".to_vec();
     write_frame(&mut output, frame).unwrap();
     write_frame(&mut output, frame).unwrap();
@@ -184,7 +224,7 @@ fn a_full_destination_cannot_silently_truncate_a_frame() {
 #[test]
 fn ansi_positions_each_row_and_preserves_every_space_without_newlines() {
     let mut renderer = Renderer::new(Viewport::new(5, 3).unwrap()).unwrap();
-    let frame = triangle_frame(&mut renderer);
+    let frame = triangle_frame(&mut renderer, &camera());
     let mut bytes = b"before".to_vec();
     write_ansi_frame(&mut bytes, frame, CellPosition::new(10, 5)).unwrap();
     assert_eq!(

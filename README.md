@@ -153,7 +153,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 | [`camera`](https://docs.rs/ascirox/0.3.0-alpha.1/ascirox/camera/) | Position the camera and project world coordinates into clip space. |
 | [`lighting`](https://docs.rs/ascirox/0.3.0-alpha.1/ascirox/lighting/) | Compute surface brightness from a directional light and an ambient floor. |
 | [`renderer`](https://docs.rs/ascirox/0.3.0-alpha.1/ascirox/renderer/) | Draw meshes, map brightness to glyphs, test depth and read the finished frame. |
-| [`output`](https://github.com/Rinneway/ascirox/tree/main/src/output) | Read the terminal size, write plain ASCII or display frames in an ANSI terminal session (repository checkout only). |
+| [`output`](https://github.com/Rinneway/ascirox/tree/main/src/output) | Fit frames to the terminal, write plain ASCII or display frames in an ANSI session (repository checkout only). |
 
 Coordinates use `f32`. The library uses `f64` for intermediate calculations
 such as dot products, surface normals and screen-space edge tests.
@@ -192,21 +192,56 @@ uses `GlyphRamp::default()` and zero ambient light.
 <summary>Size a frame to fit the terminal (repository checkout only)</summary>
 
 `terminal_size()` reads the visible columns and rows of standard output on
-Windows and Linux. It leaves terminal settings unchanged and returns an
-error for redirected output. Choose a fallback grid for files and pipes.
+Windows and Linux. For files and pipes, choose a fixed grid and use
+`write_frame`. For an ANSI session on standard output, check the size
+before starting each frame.
+
+`available_frame_size(size, 1)` leaves the rightmost column unused to
+avoid wrapping and reserves one row for a caption. A 121 × 41 terminal
+then fits a 120 × 40 frame. Pass `0` for a frame without a caption.
+Each dimension is capped at 32,767 cells.
 
 ```rust
-use ascirox::output::terminal_size;
-use ascirox::renderer::Viewport;
+use ascirox::camera::{Camera, Perspective};
+use ascirox::output::{Terminal, available_frame_size, terminal_size};
+use ascirox::renderer::{Renderer, Viewport};
+use std::error::Error;
+use std::f32::consts::FRAC_PI_4;
+use std::io::{ErrorKind, Write};
 
-let (columns, rows) = terminal_size().unwrap_or((80, 24));
-let grid = Viewport::new(columns, rows).unwrap();
-assert_eq!((grid.width(), grid.height()), (columns, rows));
+fn prepare_frame(
+    terminal: &mut Terminal<impl Write>,
+    renderer: &mut Renderer,
+    camera: &mut Camera<Perspective>,
+) -> Result<bool, Box<dyn Error>> {
+    let area = match terminal_size() {
+        Ok(size) => available_frame_size(size, 1),
+        // A terminal can temporarily report an empty grid during a resize.
+        Err(e) if e.kind() == ErrorKind::InvalidData => None,
+        Err(e) => return Err(e.into()),
+    };
+    let Some((width, height)) = area else {
+        terminal.invalidate();
+        return Ok(false);
+    };
+
+    let current = renderer.viewport();
+    if (width, height) != (current.width(), current.height()) {
+        let grid = Viewport::with_cell_aspect(width, height, current.cell_aspect())?;
+        // Reuse the application's vertical field of view and clipping distances.
+        let lens = Perspective::new(FRAC_PI_4, grid.aspect_ratio(), 0.1, 50.0)?;
+        let updated = camera.with_lens(lens)?;
+        renderer.resize(grid)?;
+        *camera = updated;
+    }
+    Ok(true)
+}
 ```
 
-Reserve any rows you need for captions before creating the viewport.
-When the dimensions change, resize the renderer and update the camera
-projection with the new aspect ratio.
+Use the same lens parameters as the initial camera. When `prepare_frame`
+returns `false`, skip drawing and wait for the next tick. Calling
+`invalidate()` schedules a single clear before the next valid frame,
+even if the terminal returns to its original size.
 
 </details>
 
@@ -269,7 +304,7 @@ frame at the top left and flushes it. A change in frame dimensions clears
 the previous image. Keep the session open between frames.
 
 ```rust
-use ascirox::output::{Terminal, terminal_size, write_frame};
+use ascirox::output::{Terminal, available_frame_size, terminal_size, write_frame};
 use ascirox::renderer::Frame;
 use std::io::{self, IsTerminal, Write};
 use std::time::Duration;
@@ -281,9 +316,8 @@ fn preview(frame: Frame<'_>) -> io::Result<()> {
         return output.flush();
     }
 
-    let (columns, rows) = terminal_size()?;
-    // Reserve one column for terminals that wrap at the right edge.
-    if frame.width() >= columns || frame.height() > rows {
+    let area = available_frame_size(terminal_size()?, 0);
+    if area.is_none_or(|(width, height)| frame.width() > width || frame.height() > height) {
         return Err(io::Error::other("frame needs more room in this terminal"));
     }
 
