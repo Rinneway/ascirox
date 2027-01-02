@@ -1,5 +1,8 @@
 use std::io::{self, Write};
 
+use super::{CellPosition, write_ansi_frame};
+use crate::renderer::Frame;
+
 #[cfg(test)]
 mod tests;
 
@@ -13,6 +16,7 @@ const LEAVE_SCREEN: &[u8] = b"\x1b[?1049l";
 enum SessionState {
     Entering,
     Active,
+    NeedsClear,
     Closed,
 }
 
@@ -38,6 +42,8 @@ enum SessionState {
 #[must_use = "keep the session alive until the last frame and call finish to check cleanup"]
 pub struct Terminal<W: Write> {
     output: W,
+    buffer: Vec<u8>,
+    last_size: Option<(usize, usize)>,
     state: SessionState,
 }
 
@@ -53,6 +59,8 @@ impl<W: Write> Terminal<W> {
         // Install the cleanup guard before the first potentially partial write.
         let mut session = Self {
             output,
+            buffer: Vec::new(),
+            last_size: None,
             state: SessionState::Entering,
         };
         for command in [ENTER_SCREEN, HIDE_CURSOR, CLEAR_SCREEN, HOME] {
@@ -61,6 +69,37 @@ impl<W: Write> Terminal<W> {
         session.output.flush()?;
         session.state = SessionState::Active;
         Ok(session)
+    }
+
+    /// Writes a complete frame at the top left and flushes the writer.
+    ///
+    /// The first frame uses the screen cleared by [`enter`](Self::enter).
+    /// A change in frame width or height clears the screen before drawing.
+    /// The caller must ensure the frame fits the physical terminal and
+    /// leave a spare column if the terminal wraps at the right edge.
+    ///
+    /// # Errors
+    ///
+    /// [`write_ansi_frame`] validates the frame before any bytes reach the
+    /// destination. A failed write or flush may leave a partial image, so
+    /// the next valid frame starts with a clear.
+    pub fn present(&mut self, frame: Frame<'_>) -> io::Result<()> {
+        let size = (frame.width(), frame.height());
+        self.buffer.clear();
+        if matches!(self.state, SessionState::NeedsClear)
+            || self.last_size.is_some_and(|last| last != size)
+        {
+            self.buffer.extend_from_slice(CLEAR_SCREEN);
+        }
+        write_ansi_frame(&mut self.buffer, frame, CellPosition::new(0, 0))?;
+
+        // Once output starts, the screen is uncertain until the flush succeeds.
+        self.state = SessionState::NeedsClear;
+        self.output.write_all(&self.buffer)?;
+        self.output.flush()?;
+        self.last_size = Some(size);
+        self.state = SessionState::Active;
+        Ok(())
     }
 
     /// Shows the cursor, returns to the main screen and flushes the writer.

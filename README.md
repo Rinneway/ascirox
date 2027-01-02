@@ -153,7 +153,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 | [`camera`](https://docs.rs/ascirox/0.3.0-alpha.1/ascirox/camera/) | Position the camera and project world coordinates into clip space. |
 | [`lighting`](https://docs.rs/ascirox/0.3.0-alpha.1/ascirox/lighting/) | Compute surface brightness from a directional light and an ambient floor. |
 | [`renderer`](https://docs.rs/ascirox/0.3.0-alpha.1/ascirox/renderer/) | Draw meshes, map brightness to glyphs, test depth and read the finished frame. |
-| [`output`](https://github.com/Rinneway/ascirox/tree/main/src/output) | Read the terminal size, write plain ASCII or position a frame with ANSI cursor commands (repository checkout only). |
+| [`output`](https://github.com/Rinneway/ascirox/tree/main/src/output) | Read the terminal size, write plain ASCII or display frames in an ANSI terminal session (repository checkout only). |
 
 Coordinates use `f32`. The library uses `f64` for intermediate calculations
 such as dot products, surface normals and screen-space edge tests.
@@ -257,6 +257,49 @@ and adds no line breaks. It checks that every cell fits within one-based
 ANSI coordinates 1 through 32,767 before writing. The caller checks the
 actual terminal size and leaves a spare column if the terminal wraps at
 the right edge. Use `write_frame` for plain files and pipes.
+
+</details>
+
+<details>
+<summary>Display frames on the alternate screen (repository checkout only)</summary>
+
+Open one `Terminal` per animation. It switches to the alternate screen,
+hides the cursor and clears the display. Each `present` writes a complete
+frame at the top left and flushes it. A change in frame dimensions clears
+the previous image. Keep the session open between frames.
+
+```rust
+use ascirox::output::{Terminal, terminal_size, write_frame};
+use ascirox::renderer::Frame;
+use std::io::{self, IsTerminal, Write};
+use std::time::Duration;
+
+fn preview(frame: Frame<'_>) -> io::Result<()> {
+    let mut output = io::stdout().lock();
+    if !output.is_terminal() {
+        write_frame(&mut output, frame)?;
+        return output.flush();
+    }
+
+    let (columns, rows) = terminal_size()?;
+    // Reserve one column for terminals that wrap at the right edge.
+    if frame.width() >= columns || frame.height() > rows {
+        return Err(io::Error::other("frame needs more room in this terminal"));
+    }
+
+    let mut terminal = Terminal::enter(output)?;
+    terminal.present(frame)?;
+    std::thread::sleep(Duration::from_secs(2));
+    terminal.finish()
+}
+```
+
+Use an ANSI-capable terminal with the main screen active and a visible
+cursor. Check that the frame fits when the window changes. `finish()`
+shows the cursor, returns to the main screen and reports cleanup errors.
+If the session goes out of scope early, `Drop` attempts the same cleanup.
+The session leaves input modes alone. An unhandled Ctrl+C or other abrupt
+termination can skip cleanup, so arrange an orderly exit in your application.
 
 </details>
 
