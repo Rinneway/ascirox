@@ -113,6 +113,39 @@ fn camera_propagates_view_errors_and_checks_the_combined_matrix() {
 }
 
 #[test]
+fn replacing_the_lens_preserves_the_view_and_updates_both_projection_paths() {
+    let eye = Point::new(4.0, 2.0, 1.0);
+    let target = Point::new(3.0, 2.0, 1.0);
+    let lens = Perspective::new(FRAC_PI_2, 1.0, 1.0, 11.0).unwrap();
+    let camera = Camera::look_at(eye, target, UP, lens).unwrap();
+    let wide = Perspective::new(FRAC_PI_2, 2.0, 1.0, 11.0).unwrap();
+    let resized = camera.with_lens(wide).unwrap();
+
+    assert_eq!(resized.view(), camera.view());
+    assert_eq!(resized.projection(), wide.projection());
+    // The camera looks along -X. This point is (2, 1, -5) in view space.
+    let point = Point::new(-1.0, 3.0, -1.0);
+    let expected = Vec4::new(1.0, 1.0, 4.4, 5.0);
+    assert_near(resized.project(point), expected);
+    assert_near(resized.view_projection() * point, expected);
+    assert_near(camera.project(point), Vec4::new(2.0, 1.0, 4.4, 5.0));
+}
+
+#[test]
+fn a_lens_that_overflows_the_combined_matrix_leaves_the_camera_usable() {
+    let eye = Point::new(f32::MAX, 0.0, 0.0);
+    let wide = Perspective::new(FRAC_PI_2, 2.0, 1.0, 2.0).unwrap();
+    let camera = Camera::from_pose(eye, UnitQuat::IDENTITY, wide).unwrap();
+    let narrow = Perspective::new(FRAC_PI_2, 0.5, 1.0, 2.0).unwrap();
+    assert_eq!(
+        camera.with_lens(narrow).unwrap_err(),
+        CameraError::UnrepresentableMatrix
+    );
+    let point = Point::new(f32::MAX, 0.0, -1.0);
+    assert_near(camera.project(point), Vec4::new(0.0, 0.0, 0.0, 1.0));
+}
+
+#[test]
 fn a_custom_projection_can_shift_the_image_without_implementing_copy() {
     struct Shifted(Projection);
 
@@ -128,6 +161,8 @@ fn a_custom_projection_can_shift_the_image_without_implementing_copy() {
     let shifted =
         Shifted(Projection::try_from_mat4(ascirox::math::Mat4::from_cols(columns)).unwrap());
     let camera = Camera::look_at(EYE, ORIGIN, UP, shifted).unwrap();
+    let centered = camera.with_lens(Shifted(lens.projection())).unwrap();
+    assert_eq!(centered.project(ORIGIN).to_vec4().x, 0.0);
     assert_eq!(camera.project(ORIGIN).to_vec4().x, 1.25);
     assert_eq!(camera.project(Point::new(0.0, 0.0, 1.0)).to_vec4().x, 1.0);
 }

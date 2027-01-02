@@ -379,8 +379,14 @@ assert_eq!(viewport.aspect_ratio(), 1.5);
 let lens = Perspective::new(FRAC_PI_2, viewport.aspect_ratio(), 0.1, 100.0).unwrap();
 ```
 
-The projection accounts for cell proportions once. A change to the grid
-size or font metrics requires a new viewport and projection.
+The projection accounts for cell proportions once. When the grid or font
+metrics change, create a new viewport and update the lens if the aspect
+ratio changes.
+
+In a repository checkout, `camera.with_lens(new_lens)?` returns a new
+camera with the same position and orientation. Prepare it before calling
+`renderer.resize(new_viewport)?` and replace the old camera only after
+the resize succeeds.
 
 </details>
 

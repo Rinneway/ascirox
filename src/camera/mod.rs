@@ -21,8 +21,8 @@ pub trait CameraProjection {
 
 /// A world-space camera with a fixed pose and projection model.
 ///
-/// The combined transform is computed once at construction. Create a new
-/// camera when the pose or projection changes.
+/// The combined transform is computed once at construction. Use
+/// [Self::with_lens] to change the projection while keeping the same pose.
 #[derive(Debug, Clone, Copy)]
 pub struct Camera<P> {
     view: View,
@@ -51,6 +51,40 @@ impl<P: CameraProjection> Camera<P> {
         lens: P,
     ) -> Result<Self, CameraError> {
         Self::from_view(View::from_pose(eye, orientation)?, lens)
+    }
+
+    /// Returns a new camera with the same view and a replacement lens of type `P`.
+    /// The original camera stays usable even if the lens does not implement `Clone`.
+    ///
+    /// # Examples
+    ///
+    /// Keep the vertical field of view when the viewport gets wider.
+    ///
+    /// ```rust
+    /// use ascirox::camera::{Camera, Perspective};
+    /// use ascirox::math::{Point, UnitQuat};
+    /// use ascirox::renderer::Viewport;
+    /// use std::f32::consts::FRAC_PI_4;
+    ///
+    /// let grid = Viewport::new(100, 40)?;
+    /// let lens = Perspective::new(FRAC_PI_4, grid.aspect_ratio(), 0.1, 50.0)?;
+    /// let eye = Point::new(0.0, 0.0, 5.0);
+    /// let camera = Camera::from_pose(eye, UnitQuat::IDENTITY, lens)?;
+    ///
+    /// let new_grid = Viewport::new(160, 40)?;
+    /// let new_lens = Perspective::new(FRAC_PI_4, new_grid.aspect_ratio(), 0.1, 50.0)?;
+    /// let wider = camera.with_lens(new_lens)?;
+    /// assert_eq!(wider.view(), camera.view());
+    /// assert_ne!(wider.projection(), camera.projection());
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [CameraError::UnrepresentableMatrix] if the new
+    /// `projection * view` matrix overflows `f32`.
+    pub fn with_lens(&self, lens: P) -> Result<Self, CameraError> {
+        Self::from_view(self.view, lens)
     }
 
     fn from_view(view: View, lens: P) -> Result<Self, CameraError> {
