@@ -1,8 +1,8 @@
 //! Terminal input sessions for interactive applications.
 
 mod event;
-#[cfg(test)]
-mod parser;
+#[cfg(any(target_os = "linux", test))]
+pub(crate) mod parser;
 mod terminal;
 
 pub use event::{KeyCode, KeyEvent};
