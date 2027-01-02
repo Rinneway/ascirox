@@ -90,7 +90,7 @@ impl RawMode {
         Err(io::ErrorKind::Unsupported.into())
     }
 
-    pub(crate) fn enable(&self) -> io::Result<()> {
+    pub(crate) fn enable(&self, _capture_ctrl_c: bool) -> io::Result<()> {
         match *self {}
     }
 

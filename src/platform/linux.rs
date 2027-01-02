@@ -27,13 +27,16 @@ impl RawMode {
         })
     }
 
-    pub(crate) fn enable(&self) -> io::Result<()> {
+    pub(crate) fn enable(&self, capture_ctrl_c: bool) -> io::Result<()> {
         // Keep ISIG and output processing intact. A full cfmakeraw would change both.
         let mut mode = self.original;
         mode.c_lflag &= !LOCAL_FLAGS;
         mode.c_iflag &= !INPUT_FLAGS;
         mode.c_cc[libc::VMIN] = 0;
         mode.c_cc[libc::VTIME] = 0;
+        if capture_ctrl_c && mode.c_cc[libc::VINTR] == 0x03 {
+            mode.c_cc[libc::VINTR] = libc::_POSIX_VDISABLE;
+        }
         self.apply(&mode)
     }
 
@@ -99,6 +102,7 @@ impl RawMode {
             || (actual.c_iflag ^ mode.c_iflag) & INPUT_FLAGS != 0
             || actual.c_cc[libc::VMIN] != mode.c_cc[libc::VMIN]
             || actual.c_cc[libc::VTIME] != mode.c_cc[libc::VTIME]
+            || actual.c_cc[libc::VINTR] != mode.c_cc[libc::VINTR]
         {
             return Err(io::Error::other("terminal rejected input settings"));
         }

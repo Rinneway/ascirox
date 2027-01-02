@@ -8,8 +8,11 @@ static INPUT_ACTIVE: AtomicBool = AtomicBool::new(false);
 
 /// Temporarily disables line editing and echo on standard input.
 ///
-/// This session preserves the terminal's existing Ctrl+C handling and output
-/// settings. Give it exclusive access to the input mode and input queue.
+/// [Self::enter] preserves the terminal's Ctrl+C policy. [Self::enter_interactive]
+/// lets an application handle the keystroke and shut down normally. Neither
+/// changes output settings or installs signal handlers.
+///
+/// Give the session exclusive access to the input mode and input queue.
 /// Do not mix polling with other readers of the same terminal.
 ///
 /// Call [Self::finish] to report restoration errors. Dropping an open session
@@ -23,8 +26,8 @@ pub struct TerminalInput {
 impl TerminalInput {
     /// Saves the current mode and enables immediate input without echo.
     ///
-    /// On Linux, an empty terminal read can return zero bytes. On Windows,
-    /// console reads can still wait for input.
+    /// The terminal keeps its existing Ctrl+C policy. Use [Self::enter_interactive]
+    /// to receive Ctrl+C as a key under the standard terminal configuration.
     ///
     /// # Errors
     ///
@@ -32,6 +35,24 @@ impl TerminalInput {
     /// session, [io::ErrorKind::Unsupported] outside Windows and Linux, or
     /// an I/O error if standard input is redirected or setup fails.
     pub fn enter() -> io::Result<Self> {
+        Self::open(false)
+    }
+
+    /// Opens a session for applications that poll and handle Ctrl+C themselves.
+    ///
+    /// Handle [crate::input::KeyCode::CtrlC] promptly to allow an orderly exit.
+    /// On Windows this disables processed input. On Linux this disables the
+    /// standard Ctrl+C interrupt character while preserving other signal keys.
+    /// External signals and forced termination can still bypass cleanup.
+    ///
+    /// # Errors
+    ///
+    /// Returns the same errors as [Self::enter].
+    pub fn enter_interactive() -> io::Result<Self> {
+        Self::open(true)
+    }
+
+    fn open(capture_ctrl_c: bool) -> io::Result<Self> {
         INPUT_ACTIVE
             .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
             .map_err(|_| io::ErrorKind::AlreadyExists)?;
@@ -40,7 +61,7 @@ impl TerminalInput {
         // partially succeeds, Drop already has the original settings.
         let mut session = Self { mode: None };
         let mode = session.mode.insert(RawMode::capture()?);
-        mode.enable()?;
+        mode.enable(capture_ctrl_c)?;
         Ok(session)
     }
 

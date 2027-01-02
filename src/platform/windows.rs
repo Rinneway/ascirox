@@ -3,7 +3,7 @@ use std::num::NonZeroU16;
 use std::os::windows::io::{AsHandle, AsRawHandle, OwnedHandle};
 
 use windows_sys::Win32::System::Console::{
-    CONSOLE_MODE, ENABLE_ECHO_INPUT, ENABLE_LINE_INPUT, GetConsoleMode,
+    CONSOLE_MODE, ENABLE_ECHO_INPUT, ENABLE_LINE_INPUT, ENABLE_PROCESSED_INPUT, GetConsoleMode,
     GetNumberOfConsoleInputEvents, INPUT_RECORD, KEY_EVENT, LEFT_CTRL_PRESSED, RIGHT_CTRL_PRESSED,
     ReadConsoleInputW, SetConsoleMode,
 };
@@ -33,9 +33,12 @@ impl RawMode {
         Ok(Self { input, original })
     }
 
-    pub(crate) fn enable(&self) -> io::Result<()> {
-        // Preserve the console's Ctrl+C policy and all unrelated input flags.
-        self.apply(self.original & !(ENABLE_LINE_INPUT | ENABLE_ECHO_INPUT))
+    pub(crate) fn enable(&self, capture_ctrl_c: bool) -> io::Result<()> {
+        let mut mode = self.original & !(ENABLE_LINE_INPUT | ENABLE_ECHO_INPUT);
+        if capture_ctrl_c {
+            mode &= !ENABLE_PROCESSED_INPUT;
+        }
+        self.apply(mode)
     }
 
     pub(crate) fn poll_event(&mut self) -> io::Result<Option<KeyEvent>> {
