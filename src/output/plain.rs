@@ -1,22 +1,7 @@
-//! Query the terminal grid and write rendered frames to byte streams.
-
 use std::io::{self, Write};
 
+use super::buffer::ByteBuffer;
 use crate::renderer::Frame;
-
-/// Returns the visible size of the terminal attached to standard output,
-/// in `(columns, rows)`. Both dimensions are positive.
-///
-/// Each call reads the current size without changing terminal settings.
-///
-/// # Errors
-///
-/// Returns an OS error if standard output is redirected or the query fails,
-/// [`io::ErrorKind::InvalidData`] for an empty or invalid grid, and
-/// [`io::ErrorKind::Unsupported`] on platforms other than Windows and Linux.
-pub fn terminal_size() -> io::Result<(usize, usize)> {
-    crate::platform::terminal_size()
-}
 
 /// Writes a frame as plain ASCII, from the top row to the bottom.
 ///
@@ -51,18 +36,10 @@ pub fn terminal_size() -> io::Result<(usize, usize)> {
 /// Returns the error from [`Write::write_all`] if the writer cannot accept
 /// the entire frame. A prefix of the frame may already have been written.
 pub fn write_frame<W: Write + ?Sized>(output: &mut W, frame: Frame<'_>) -> io::Result<()> {
-    let mut buffer = [0; 4096];
-    let mut len = 0;
+    let mut buffer = ByteBuffer::new(output);
     for row in frame.rows() {
         let bytes = row.iter().map(|glyph| glyph.as_byte());
-        for byte in bytes.chain(std::iter::once(b'\n')) {
-            buffer[len] = byte;
-            len += 1;
-            if len == buffer.len() {
-                output.write_all(&buffer)?;
-                len = 0;
-            }
-        }
+        buffer.extend(bytes.chain(std::iter::once(b'\n')))?;
     }
-    output.write_all(&buffer[..len])
+    buffer.finish()
 }

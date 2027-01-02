@@ -153,7 +153,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 | [`camera`](https://docs.rs/ascirox/0.3.0-alpha.1/ascirox/camera/) | Position the camera and project world coordinates into clip space. |
 | [`lighting`](https://docs.rs/ascirox/0.3.0-alpha.1/ascirox/lighting/) | Compute surface brightness from a directional light and an ambient floor. |
 | [`renderer`](https://docs.rs/ascirox/0.3.0-alpha.1/ascirox/renderer/) | Draw meshes, map brightness to glyphs, test depth and read the finished frame. |
-| [`output`](https://github.com/Rinneway/ascirox/blob/main/src/output.rs) | Read the terminal size and write plain ASCII to a terminal, file or byte buffer (repository checkout only). |
+| [`output`](https://github.com/Rinneway/ascirox/tree/main/src/output) | Read the terminal size and write plain ASCII to a terminal, file or byte buffer (repository checkout only). |
 
 Coordinates use `f32`. The library uses `f64` for intermediate calculations
 such as dot products, surface normals and screen-space edge tests.
