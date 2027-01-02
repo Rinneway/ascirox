@@ -197,6 +197,28 @@ fn invalid_frames_never_send_a_clear_or_change_the_previous_size() {
 }
 
 #[test]
+fn invalidation_waits_for_a_valid_frame_and_clears_only_once() {
+    let mut grid = renderer(2, 1);
+    let frame = dots(&mut grid);
+    let mut session = Terminal::enter(Recorder::default()).unwrap();
+    session.present(frame).unwrap();
+    let writes = session.output.writes;
+    session.invalidate();
+    session.invalidate();
+    let error = session.present(dots(&mut renderer(32768, 1))).unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::InvalidInput);
+    assert_eq!(session.output.writes, writes);
+    assert_eq!(session.output.flushes, 2);
+
+    session.present(frame).unwrap();
+    session.present(frame).unwrap();
+    assert_eq!(
+        &session.output.bytes[START.len()..],
+        b"\x1b[1;1H..\x1b[2J\x1b[1;1H..\x1b[1;1H.."
+    );
+}
+
+#[test]
 fn a_partial_first_frame_forces_a_clear_on_the_next_valid_frame_only() {
     let mut writer = Recorder {
         fail_at_byte: Some(START.len() + 3),

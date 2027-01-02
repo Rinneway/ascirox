@@ -4,7 +4,7 @@ use super::buffer::ByteBuffer;
 use crate::renderer::Frame;
 
 // Keep one-based cursor coordinates within the Windows console's signed range.
-const MAX_COORDINATE: usize = 32_767;
+pub(super) const MAX_COORDINATE: usize = 32_767;
 
 /// A zero-based cell in a terminal grid, measured from the top left.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

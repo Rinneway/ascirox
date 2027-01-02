@@ -71,12 +71,21 @@ impl<W: Write> Terminal<W> {
         Ok(session)
     }
 
+    /// Marks the screen for clearing before the next valid frame.
+    ///
+    /// Call this when a resize prevents drawing, even if the terminal later
+    /// returns to its previous size. Repeated calls schedule a single clear
+    /// and perform no I/O.
+    pub fn invalidate(&mut self) {
+        self.state = SessionState::NeedsClear;
+    }
+
     /// Writes a complete frame at the top left and flushes the writer.
     ///
     /// The first frame uses the screen cleared by [`enter`](Self::enter).
     /// A change in frame width or height clears the screen before drawing.
-    /// The caller must ensure the frame fits the physical terminal and
-    /// leave a spare column if the terminal wraps at the right edge.
+    /// Use [`available_frame_size`](super::available_frame_size) to check
+    /// the fit. If there is no space, call [Self::invalidate] and skip the frame.
     ///
     /// # Errors
     ///
@@ -94,7 +103,7 @@ impl<W: Write> Terminal<W> {
         write_ansi_frame(&mut self.buffer, frame, CellPosition::new(0, 0))?;
 
         // Once output starts, the screen is uncertain until the flush succeeds.
-        self.state = SessionState::NeedsClear;
+        self.invalidate();
         self.output.write_all(&self.buffer)?;
         self.output.flush()?;
         self.last_size = Some(size);
