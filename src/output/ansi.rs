@@ -1,10 +1,11 @@
 use std::io::{self, Write};
 
 use super::buffer::ByteBuffer;
-use crate::renderer::Frame;
+use crate::renderer::{Frame, Glyph};
 
 // Keep one-based cursor coordinates within the Windows console's signed range.
 pub(super) const MAX_COORDINATE: usize = 32_767;
+pub(super) const MAX_CURSOR_LEN: usize = b"\x1b[32767;32767H".len();
 
 /// A zero-based cell in a terminal grid, measured from the top left.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -60,6 +61,25 @@ pub fn write_ansi_frame<W: Write + ?Sized>(
     frame: Frame<'_>,
     origin: CellPosition,
 ) -> io::Result<()> {
+    validate_frame(frame, origin)?;
+    write_rows(output, frame, origin)
+}
+
+// Both full-frame callers validate the rectangle before writing anything.
+pub(super) fn write_rows<W: Write + ?Sized>(
+    output: &mut W,
+    frame: Frame<'_>,
+    origin: CellPosition,
+) -> io::Result<()> {
+    let mut buffer = ByteBuffer::new(output);
+    for (index, glyphs) in frame.rows().enumerate() {
+        let start = CellPosition::new(origin.x, origin.y + index);
+        write_span(&mut buffer, start, glyphs)?;
+    }
+    buffer.finish()
+}
+
+pub(super) fn validate_frame(frame: Frame<'_>, origin: CellPosition) -> io::Result<()> {
     // The exclusive zero-based end is also the last one-based coordinate.
     let fits = |offset: usize, count| {
         offset
@@ -73,15 +93,50 @@ pub fn write_ansi_frame<W: Write + ?Sized>(
         ));
     }
 
-    let mut buffer = ByteBuffer::new(output);
-    let column = origin.x + 1;
-    for (index, glyphs) in frame.rows().enumerate() {
-        let row = origin.y + index + 1;
-        let mut command = io::Cursor::new([0; b"\x1b[32767;32767H".len()]);
-        write!(command, "\x1b[{row};{column}H")?;
-        let prefix = &command.get_ref()[..command.position() as usize];
-        buffer.extend(prefix.iter().copied())?;
-        buffer.extend(glyphs.iter().map(|glyph| glyph.as_byte()))?;
+    Ok(())
+}
+
+// The caller validates the whole frame before emitting any spans.
+pub(super) fn write_span<W: Write + ?Sized>(
+    buffer: &mut ByteBuffer<'_, W>,
+    start: CellPosition,
+    glyphs: &[Glyph],
+) -> io::Result<()> {
+    let mut command = [0; MAX_CURSOR_LEN];
+    buffer.extend(cursor_command(start, &mut command).iter().copied())?;
+    buffer.extend(glyphs.iter().map(|glyph| glyph.as_byte()))
+}
+
+// Build ESC [ row ; column H from the end so each number needs only one pass.
+fn cursor_command(start: CellPosition, bytes: &mut [u8; MAX_CURSOR_LEN]) -> &[u8] {
+    let mut i = bytes.len();
+    for (mut value, suffix) in [(start.x + 1, b'H'), (start.y + 1, b';')] {
+        i -= 1;
+        bytes[i] = suffix;
+        while value != 0 {
+            i -= 1;
+            bytes[i] = b'0' + (value % 10) as u8;
+            value /= 10;
+        }
     }
-    buffer.finish()
+    bytes[i - 2..i].copy_from_slice(b"\x1b[");
+    &bytes[i - 2..]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cursor_commands_match_decimal_formatting_across_the_supported_range() {
+        let mut bytes = [0; MAX_CURSOR_LEN];
+        for x in 0..MAX_COORDINATE {
+            let y = MAX_COORDINATE - 1 - x;
+            let expected = format!("\x1b[{};{}H", y + 1, x + 1);
+            assert_eq!(
+                cursor_command(CellPosition::new(x, y), &mut bytes),
+                expected.as_bytes()
+            );
+        }
+    }
 }

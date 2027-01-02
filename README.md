@@ -299,9 +299,16 @@ the right edge. Use `write_frame` for plain files and pipes.
 <summary>Display frames on the alternate screen (repository checkout only)</summary>
 
 Open one `Terminal` per animation. It switches to the alternate screen,
-hides the cursor and clears the display. Each `present` writes a complete
-frame at the top left and flushes it. A change in frame dimensions clears
-the previous image. Keep the session open between frames.
+hides the cursor and clears the display. The first `present` writes the full
+frame at the top left. Later calls update changed spans, including spaces
+that erase old glyphs. Nearby changes share a cursor command when rewriting
+the gap costs no more bytes than moving the cursor.
+
+The session keeps a copy of the last successfully flushed frame. An identical
+frame skips both writing and flushing. A change in frame dimensions, an
+explicit `invalidate()` or a failed write or flush forces a clear and a full
+redraw on the next valid frame. Keep the session open between frames and
+give it exclusive access to the display.
 
 ```rust
 use ascirox::output::{Terminal, available_frame_size, terminal_size, write_frame};

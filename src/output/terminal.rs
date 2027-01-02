@@ -1,7 +1,7 @@
 use std::io::{self, Write};
 
-use super::{CellPosition, write_ansi_frame};
-use crate::renderer::Frame;
+use super::{CellPosition, ansi, diff};
+use crate::renderer::{Frame, Glyph};
 
 #[cfg(test)]
 mod tests;
@@ -43,6 +43,7 @@ enum SessionState {
 pub struct Terminal<W: Write> {
     output: W,
     buffer: Vec<u8>,
+    previous: Vec<Glyph>,
     last_size: Option<(usize, usize)>,
     state: SessionState,
 }
@@ -60,6 +61,7 @@ impl<W: Write> Terminal<W> {
         let mut session = Self {
             output,
             buffer: Vec::new(),
+            previous: Vec::new(),
             last_size: None,
             state: SessionState::Entering,
         };
@@ -80,35 +82,63 @@ impl<W: Write> Terminal<W> {
         self.state = SessionState::NeedsClear;
     }
 
-    /// Writes a complete frame at the top left and flushes the writer.
+    /// Presents a frame at the top left, flushing only when bytes are sent.
     ///
-    /// The first frame uses the screen cleared by [`enter`](Self::enter).
-    /// A change in frame width or height clears the screen before drawing.
+    /// The first frame is written in full. Subsequent frames update changed
+    /// spans, including spaces that erase old glyphs. An identical frame
+    /// skips both the write and the flush. A resize or [Self::invalidate]
+    /// forces a clear and a full redraw, even if the glyphs match.
+    ///
     /// Use [`available_frame_size`](super::available_frame_size) to check
     /// the fit. If there is no space, call [Self::invalidate] and skip the frame.
     ///
     /// # Errors
     ///
-    /// [`write_ansi_frame`] validates the frame before any bytes reach the
-    /// destination. A failed write or flush may leave a partial image, so
-    /// the next valid frame starts with a clear.
+    /// Invalid ANSI dimensions and buffer allocation failures are reported
+    /// before writing. A failed write or flush leaves the previous frame
+    /// unchanged and forces a full redraw on the next valid call.
     pub fn present(&mut self, frame: Frame<'_>) -> io::Result<()> {
         let size = (frame.width(), frame.height());
         self.buffer.clear();
-        if matches!(self.state, SessionState::NeedsClear)
-            || self.last_size.is_some_and(|last| last != size)
-        {
-            self.buffer.extend_from_slice(CLEAR_SCREEN);
+        let clear = matches!(self.state, SessionState::NeedsClear)
+            || self.last_size.is_some_and(|last| last != size);
+        if clear || self.last_size.is_none() {
+            self.encode_full(frame, clear)?;
+        } else {
+            diff::write_changes(&mut self.buffer, &self.previous, frame)?;
+            if self.buffer.is_empty() {
+                return Ok(());
+            }
         }
-        write_ansi_frame(&mut self.buffer, frame, CellPosition::new(0, 0))?;
 
         // Once output starts, the screen is uncertain until the flush succeeds.
         self.invalidate();
         self.output.write_all(&self.buffer)?;
         self.output.flush()?;
+        self.previous.clear();
+        self.previous.extend_from_slice(frame.glyphs());
         self.last_size = Some(size);
         self.state = SessionState::Active;
         Ok(())
+    }
+
+    fn encode_full(&mut self, frame: Frame<'_>, clear: bool) -> io::Result<()> {
+        let origin = CellPosition::new(0, 0);
+        ansi::validate_frame(frame, origin)?;
+
+        // Reserve before writing so committing the new snapshot cannot allocate.
+        // Merging short gaps keeps each later update within the full row budget.
+        let cells = frame.glyphs().len();
+        self.previous
+            .try_reserve(cells.saturating_sub(self.previous.len()))
+            .map_err(|_| io::ErrorKind::OutOfMemory)?;
+        self.buffer
+            .try_reserve(cells + frame.height() * ansi::MAX_CURSOR_LEN + CLEAR_SCREEN.len())
+            .map_err(|_| io::ErrorKind::OutOfMemory)?;
+        if clear {
+            self.buffer.extend_from_slice(CLEAR_SCREEN);
+        }
+        ansi::write_rows(&mut self.buffer, frame, origin)
     }
 
     /// Shows the cursor, returns to the main screen and flushes the writer.

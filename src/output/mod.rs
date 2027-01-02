@@ -2,6 +2,7 @@
 
 mod ansi;
 mod buffer;
+mod diff;
 mod plain;
 mod resize;
 mod terminal;
