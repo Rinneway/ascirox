@@ -1,0 +1,30 @@
+[build-system]
+requires = ["maturin>=1.17.3,<2"]
+build-backend = "maturin"
+
+[project]
+name = "ascirox"
+dynamic = ["version"]
+description = "Render 3D triangle meshes as ASCII text with a Rust CPU renderer"
+readme = "python/README.md"
+requires-python = ">=3.11"
+license = "zlib-acknowledgement"
+license-files = ["LICENSE"]
+keywords = ["ascii", "3d", "terminal", "rasterizer"]
+classifiers = [
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: Implementation :: CPython",
+    "Programming Language :: Rust",
+    "Topic :: Multimedia :: Graphics :: 3D Rendering",
+]
+
+[project.urls]
+Repository = "https://github.com/Rinneway/ascirox"
+Documentation = "https://github.com/Rinneway/ascirox/tree/main/python"
+Issues = "https://github.com/Rinneway/ascirox/issues"
+
+[tool.maturin]
+manifest-path = "python/Cargo.toml"
+python-source = "python"
+module-name = "ascirox._native"
+locked = true

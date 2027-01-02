@@ -25,6 +25,10 @@ customizable sequence of ASCII characters.
 
 ## Quick start
 
+To use the renderer from Python, see the
+[Python installation guide and example](https://github.com/Rinneway/ascirox/tree/main/python).
+The first planned PyPI release is `0.3.0a2`.
+
 For the stable release, run this in your Rust project's directory using
 Bash or PowerShell.
 
@@ -689,6 +693,23 @@ assert_eq!(normal.to_vec3(), Vec3::Z);
 ## Development
 
 <details>
+<summary>Build and test the Python package</summary>
+
+Use stable Rust and a virtual environment with CPython 3.11 or newer.
+From the repository root, run these commands in Bash or PowerShell.
+
+```sh
+python -m pip install .
+python -I -m unittest discover -s python/tests
+cargo +stable clippy --locked --package ascirox-py --all-targets -- -D warnings
+```
+
+The `ascirox-py` workspace member links the local Rust crate through PyO3.
+The default Cargo build still targets the Rust library alone.
+
+</details>
+
+<details>
 <summary>Build, test and check the documentation</summary>
 
 Use stable Rust with Cargo, rustfmt and Clippy. Run these checks from the
@@ -709,8 +730,9 @@ cargo +stable doc --no-deps --locked
 <details>
 <summary>Publish a release</summary>
 
-For each release, update the package version in `Cargo.toml`, refresh
-`Cargo.lock` and merge the changes into `main`. Publish a GitHub release
+For each release, update the shared `[workspace.package]` version in
+`Cargo.toml`, run `cargo +stable check --workspace` with Python available
+to refresh `Cargo.lock`, and merge the changes into `main`. Publish a GitHub release
 with a matching tag such as `v0.3.0`. For a version such as `0.3.0-rc.1`,
 use `v0.3.0-rc.1` and mark the GitHub release as a prerelease.
 
@@ -720,6 +742,22 @@ version. It uses [Trusted Publishing](https://crates.io/docs/trusted-publishing)
 with the GitHub environment `crates-io` and workflow filename `publish.yml`.
 Publishing a draft triggers the workflow. Saving a draft or pushing a tag alone
 does not.
+
+Starting with `v0.3.0-alpha.2`, the same workflow also publishes
+`ascirox` on PyPI. Maturin translates the shared version to Python notation,
+so the first Python release is `0.3.0a2`. The
+[Python workflow](https://github.com/Rinneway/ascirox/blob/main/.github/workflows/python.yml)
+builds a Windows wheel and builds the Linux wheel from the source archive.
+Both wheels must pass tests on CPython 3.11 and 3.14 before publication.
+The workflow publishes to crates.io first. If a PyPI upload fails, rerun the
+workflow for the same release. It skips an existing crate version and already
+uploaded Python files. Only the PyPI job in `publish.yml` requests PyPI credentials.
+
+Before the first release, add a
+[pending GitHub publisher](https://docs.pypi.org/trusted-publishers/creating-a-project-through-oidc/)
+for project `ascirox`, owner `Rinneway`, repository `ascirox`, workflow
+`publish.yml` and environment `pypi`. Restrict this environment to tags
+matching `v*`. No PyPI API token is required.
 
 </details>
 

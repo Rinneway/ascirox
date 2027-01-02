@@ -1,0 +1,87 @@
+name: Python
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - os: ubuntu-latest
+            args: --sdist --zig --compatibility manylinux_2_28
+          - os: windows-latest
+            args: ""
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+      - name: Install stable Rust
+        run: rustup toolchain install stable --profile minimal --component clippy --no-self-update
+      - name: Install build tools
+        shell: bash
+        run: |
+          python -m pip install maturin==1.17.3 twine==7.0.0 packaging==26.4
+          if [[ "$RUNNER_OS" == Linux ]]; then python -m pip install ziglang==0.15.2; fi
+      - name: Lint the Rust bindings
+        run: cargo +stable clippy --locked --package ascirox-py --all-targets -- -D warnings
+      - name: Build a wheel and verify distribution metadata
+        shell: bash
+        run: |
+          maturin build --release --locked --out dist ${{ matrix.args }}
+          python -m twine check --strict dist/*
+      - name: Install and test the wheel on CPython 3.14
+        shell: bash
+        run: |
+          python -m pip install --no-index --no-deps dist/*.whl
+          python -I -m unittest discover -s python/tests
+          python -I - <<'PY'
+          import os
+          import tomllib
+          from pathlib import Path
+          from packaging.utils import parse_sdist_filename, parse_wheel_filename
+          from packaging.version import Version
+          import ascirox
+
+          cargo = tomllib.loads(Path("Cargo.toml").read_text(encoding="utf-8"))
+          version = Version(cargo["workspace"]["package"]["version"])
+          if ascirox.__version__ != str(version):
+              raise SystemExit(f"Expected {version}, found {ascirox.__version__}")
+          dist = Path("dist")
+          wheel, = dist.glob("*.whl")
+          name, built, _, tags = parse_wheel_filename(wheel.name)
+          platform = {"Linux": "manylinux_2_28_x86_64", "Windows": "win_amd64"}[os.environ["RUNNER_OS"]]
+          if (name, built) != ("ascirox", version) or f"cp311-abi3-{platform}" not in map(str, tags):
+              raise SystemExit(f"Unexpected wheel: {wheel.name}")
+          if os.environ["RUNNER_OS"] == "Linux":
+              archive, = dist.glob("*.tar.gz")
+              if parse_sdist_filename(archive.name) != ("ascirox", version):
+                  raise SystemExit(f"Unexpected source archive: {archive.name}")
+          if os.environ["GITHUB_EVENT_NAME"] == "release" and version < Version("0.3.0a2"):
+              raise SystemExit("Python releases start at 0.3.0a2")
+          PY
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+      - name: Test the same wheel on the oldest supported CPython
+        shell: bash
+        run: |
+          python -m pip install --no-index --no-deps dist/*.whl
+          python -I -m unittest discover -s python/tests
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.event_name == 'release'
+        with:
+          name: python-${{ matrix.os }}
+          path: dist/
+          if-no-files-found: error
