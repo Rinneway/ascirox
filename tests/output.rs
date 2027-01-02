@@ -83,6 +83,42 @@ fn triangle_frame<'a>(renderer: &'a mut Renderer, camera: &Camera<Perspective>) 
 }
 
 #[test]
+fn terminal_updates_only_changed_spans_and_erases_them_with_spaces() {
+    let mut renderer = Renderer::new(Viewport::new(5, 3).unwrap()).unwrap();
+    let mut bytes = Vec::new();
+    let mut session = Terminal::enter(&mut bytes).unwrap();
+    session.present(background(&mut renderer, b' ')).unwrap();
+    session
+        .present(triangle_frame(&mut renderer, &camera()))
+        .unwrap();
+    session
+        .present(triangle_frame(&mut renderer, &camera()))
+        .unwrap();
+    session.present(background(&mut renderer, b' ')).unwrap();
+    session.finish().unwrap();
+    assert_eq!(
+        bytes,
+        b"\x1b[?1049h\x1b[?25l\x1b[2J\x1b[H\
+          \x1b[1;1H     \x1b[2;1H     \x1b[3;1H     \
+          \x1b[2;2H##\x1b[3;2H###\
+          \x1b[2;2H  \x1b[3;2H   \
+          \x1b[?25h\x1b[?1049l"
+    );
+}
+
+#[test]
+fn changing_shape_with_the_same_cells_still_clears_and_redraws() {
+    let mut renderer = Renderer::new(Viewport::new(3, 2).unwrap()).unwrap();
+    let mut bytes = Vec::new();
+    let mut session = Terminal::enter(&mut bytes).unwrap();
+    session.present(background(&mut renderer, b'#')).unwrap();
+    renderer.resize(Viewport::new(2, 3).unwrap()).unwrap();
+    session.present(background(&mut renderer, b'#')).unwrap();
+    session.finish().unwrap();
+    assert!(bytes.ends_with(b"\x1b[2J\x1b[1;1H##\x1b[2;1H##\x1b[3;1H##\x1b[?25h\x1b[?1049l"));
+}
+
+#[test]
 fn a_skipped_resize_clears_on_return_and_a_wider_grid_preserves_the_triangle() {
     // Five columns of these cells are as wide as three rows are tall.
     let grid = Viewport::with_cell_aspect(5, 3, 0.6).unwrap();

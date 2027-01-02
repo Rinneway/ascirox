@@ -153,10 +153,14 @@ fn renderer(width: usize, height: usize) -> Renderer {
 }
 
 fn dots(renderer: &mut Renderer) -> Frame<'_> {
+    fill(renderer, b'.')
+}
+
+fn fill(renderer: &mut Renderer, byte: u8) -> Frame<'_> {
     let lens = Perspective::new(std::f32::consts::FRAC_PI_2, 1.0, 0.1, 10.0).unwrap();
     let camera = Camera::from_pose(Point::new(0.0, 0.0, 0.0), UnitQuat::IDENTITY, lens).unwrap();
     renderer
-        .begin_frame(&camera, Glyph::new(b'.').unwrap())
+        .begin_frame(&camera, Glyph::new(byte).unwrap())
         .finish()
         .unwrap()
 }
@@ -169,15 +173,36 @@ fn frames_larger_than_one_encoder_block_are_submitted_together_and_reuse_storage
     let initial_writes = session.output.writes;
     session.present(frame).unwrap();
     let capacity = session.buffer.capacity();
+    let previous_capacity = session.previous.capacity();
+    let first = session.buffer.clone();
     assert!(session.buffer.len() > 4096);
-    session.present(frame).unwrap();
+    let next = fill(&mut grid, b'#');
+    session.present(next).unwrap();
     assert_eq!(session.buffer.capacity(), capacity);
+    assert_eq!(session.previous.capacity(), previous_capacity);
+    assert_eq!(session.previous, next.glyphs());
     assert_eq!(session.output.writes, initial_writes + 2);
     assert_eq!(session.output.flushes, 3);
     assert_eq!(
         &session.output.bytes[START.len()..],
-        session.buffer.repeat(2)
+        [first.as_slice(), &session.buffer].concat()
     );
+}
+
+#[test]
+fn identical_frames_skip_both_writes_and_flushes() {
+    let mut grid = renderer(4, 2);
+    let mut session = Terminal::enter(Recorder::default()).unwrap();
+    session.present(dots(&mut grid)).unwrap();
+    let writes = session.output.writes;
+    for _ in 0..3 {
+        session.present(dots(&mut grid)).unwrap();
+    }
+    assert_eq!(session.output.writes, writes);
+    assert_eq!(session.output.flushes, 2);
+    session.present(fill(&mut grid, b'#')).unwrap();
+    assert_eq!(session.output.writes, writes + 1);
+    assert_eq!(session.output.flushes, 3);
 }
 
 #[test]
@@ -190,10 +215,8 @@ fn invalid_frames_never_send_a_clear_or_change_the_previous_size() {
     assert_eq!(error.kind(), ErrorKind::InvalidInput);
     assert_eq!(session.output.flushes, 2);
     session.present(frame).unwrap();
-    assert_eq!(
-        &session.output.bytes[START.len()..],
-        b"\x1b[1;1H..\x1b[1;1H.."
-    );
+    assert_eq!(&session.output.bytes[START.len()..], b"\x1b[1;1H..");
+    assert_eq!(session.output.flushes, 2);
 }
 
 #[test]
@@ -214,7 +237,7 @@ fn invalidation_waits_for_a_valid_frame_and_clears_only_once() {
     session.present(frame).unwrap();
     assert_eq!(
         &session.output.bytes[START.len()..],
-        b"\x1b[1;1H..\x1b[2J\x1b[1;1H..\x1b[1;1H.."
+        b"\x1b[1;1H..\x1b[2J\x1b[1;1H.."
     );
 }
 
@@ -230,14 +253,36 @@ fn a_partial_first_frame_forces_a_clear_on_the_next_valid_frame_only() {
     let error = session.present(frame).unwrap_err();
     assert_eq!(error.kind(), ErrorKind::BrokenPipe);
     assert_eq!(session.last_size, None);
+    assert!(session.previous.is_empty());
     assert_eq!(session.output.flushes, 1);
     session.present(frame).unwrap();
     session.present(frame).unwrap();
     session.finish().unwrap();
     assert_eq!(
         writer.bytes,
-        [START, b"\x1b[1\x1b[2J\x1b[1;1H..\x1b[1;1H..", END].concat()
+        [START, b"\x1b[1\x1b[2J\x1b[1;1H..", END].concat()
     );
+}
+
+#[test]
+fn a_failed_update_preserves_the_snapshot_and_forces_a_redraw_even_on_a_match() {
+    for failure in [ErrorKind::BrokenPipe, ErrorKind::PermissionDenied] {
+        let mut grid = renderer(3, 1);
+        let mut session = Terminal::enter(Recorder::default()).unwrap();
+        session.present(dots(&mut grid)).unwrap();
+        if failure == ErrorKind::BrokenPipe {
+            session.output.fail_at_byte = Some(session.output.bytes.len() + 7);
+        } else {
+            session.output.fail_at_flush = Some(3);
+        }
+        let error = session.present(fill(&mut grid, b'#')).unwrap_err();
+        assert_eq!(error.kind(), failure);
+        assert_eq!(session.previous, [Glyph::new(b'.').unwrap(); 3]);
+        let offset = session.output.bytes.len();
+        session.present(dots(&mut grid)).unwrap();
+        session.present(dots(&mut grid)).unwrap();
+        assert_eq!(&session.output.bytes[offset..], b"\x1b[2J\x1b[1;1H...");
+    }
 }
 
 #[test]
@@ -253,6 +298,7 @@ fn a_failed_flush_does_not_commit_a_resize_and_recovery_clears_the_old_size() {
     let error = session.present(dots(&mut renderer(1, 1))).unwrap_err();
     assert_eq!(error.kind(), ErrorKind::PermissionDenied);
     assert_eq!(session.last_size, Some((2, 1)));
+    assert_eq!(session.previous, original.glyphs());
     session.present(original).unwrap();
     session.finish().unwrap();
     assert_eq!(
