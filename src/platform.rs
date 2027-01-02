@@ -1,5 +1,8 @@
 use std::io;
 
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+const POLL_LIMIT: u32 = 32;
+
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "windows")]
@@ -87,7 +90,11 @@ impl RawMode {
         Err(io::ErrorKind::Unsupported.into())
     }
 
-    pub(crate) fn enable(&self) -> io::Result<()> {
+    pub(crate) fn enable(&self, _capture_ctrl_c: bool) -> io::Result<()> {
+        match *self {}
+    }
+
+    pub(crate) fn poll_event(&mut self) -> io::Result<Option<crate::input::KeyEvent>> {
         match *self {}
     }
 

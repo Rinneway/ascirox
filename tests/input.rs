@@ -1,15 +1,14 @@
 use std::io::ErrorKind;
 
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+use ascirox::input::KeyCode;
 use ascirox::input::TerminalInput;
 
 #[cfg(not(any(target_os = "linux", target_os = "windows")))]
 #[test]
 fn unsupported_platforms_release_the_session_after_failure() {
-    for _ in 0..2 {
-        assert_eq!(
-            TerminalInput::enter().err().unwrap().kind(),
-            ErrorKind::Unsupported
-        );
+    for open in [TerminalInput::enter, TerminalInput::enter_interactive] {
+        assert_eq!(open().err().unwrap().kind(), ErrorKind::Unsupported);
     }
 }
 
@@ -38,56 +37,175 @@ fn terminal_input_lifecycle() {
         return;
     }
 
-    for _ in 0..2 {
-        let error = TerminalInput::enter().err().unwrap();
+    for open in [TerminalInput::enter, TerminalInput::enter_interactive] {
+        let error = open().err().unwrap();
         assert!(error.raw_os_error().is_some(), "{error}");
     }
 
+    // A blocking read must fail the isolated test instead of hanging the suite.
+    std::thread::spawn(|| {
+        std::thread::sleep(std::time::Duration::from_secs(15));
+        eprintln!("terminal input test timed out");
+        std::process::exit(1);
+    });
     let console = native::attach();
     for signals in [true, false] {
         let original = native::configure(signals);
-        let session = TerminalInput::enter().unwrap();
-        native::check_active(&original, &console);
-        assert_eq!(
-            TerminalInput::enter().err().unwrap().kind(),
-            ErrorKind::AlreadyExists
-        );
-        std::thread::spawn(|| {
+        for interactive in [false, true] {
+            let open = if interactive {
+                TerminalInput::enter_interactive
+            } else {
+                TerminalInput::enter
+            };
+            let mut session = open().unwrap();
+            native::check_active(&original, &console, interactive);
+            check_keys(&console, &mut session);
+            if interactive || !signals {
+                native::send_interrupt(&console);
+                assert_eq!(session.poll_event().unwrap().unwrap().code, KeyCode::CtrlC);
+                assert_eq!(session.poll_event().unwrap(), None);
+            }
             assert_eq!(
                 TerminalInput::enter().err().unwrap().kind(),
                 ErrorKind::AlreadyExists
             );
-        })
-        .join()
-        .unwrap();
-        session.finish().unwrap();
-        assert_eq!(native::settings(), original);
-
-        drop(TerminalInput::enter().unwrap());
-        assert_eq!(native::settings(), original);
-
-        #[cfg(panic = "unwind")]
-        {
-            let session = TerminalInput::enter().unwrap();
-            let result = std::panic::catch_unwind(move || {
-                let _input = session;
-                panic!("application panic");
-            });
-            assert!(result.is_err());
+            std::thread::spawn(|| {
+                assert_eq!(
+                    TerminalInput::enter_interactive().err().unwrap().kind(),
+                    ErrorKind::AlreadyExists
+                );
+            })
+            .join()
+            .unwrap();
+            session.finish().unwrap();
             assert_eq!(native::settings(), original);
+
+            drop(open().unwrap());
+            assert_eq!(native::settings(), original);
+
+            #[cfg(panic = "unwind")]
+            {
+                let session = open().unwrap();
+                let result = std::panic::catch_unwind(move || {
+                    let _input = session;
+                    panic!("application panic");
+                });
+                assert!(result.is_err());
+                assert_eq!(native::settings(), original);
+            }
         }
     }
+    #[cfg(target_os = "linux")]
+    native::check_custom_interrupt_and_disconnect(console);
+}
+
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+fn check_keys(console: &std::fs::File, session: &mut TerminalInput) {
+    assert_eq!(session.poll_event().unwrap(), None);
+    native::send_keys(console);
+    for code in [
+        KeyCode::Char('w'),
+        KeyCode::Char('A'),
+        KeyCode::Char('s'),
+        KeyCode::Char('D'),
+        KeyCode::Up,
+        KeyCode::Down,
+        KeyCode::Right,
+        KeyCode::Left,
+    ] {
+        let event = session.poll_event().unwrap().unwrap();
+        assert_eq!(event.code, code);
+        assert_eq!(event.repeat_count.get(), 1);
+    }
+    assert_eq!(session.poll_event().unwrap(), None);
+    native::check_queue(console, session);
 }
 
 #[cfg(target_os = "windows")]
 mod native {
+    use super::{KeyCode, TerminalInput};
     use std::fs::{File, OpenOptions};
     use std::io;
     use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::System::Console::{
         CONSOLE_MODE, ENABLE_ECHO_INPUT, ENABLE_LINE_INPUT, ENABLE_PROCESSED_INPUT, GetConsoleMode,
-        GetConsoleProcessList, STD_INPUT_HANDLE, SetConsoleMode, SetStdHandle,
+        GetConsoleProcessList, INPUT_RECORD, INPUT_RECORD_0, KEY_EVENT, KEY_EVENT_RECORD,
+        KEY_EVENT_RECORD_0, LEFT_CTRL_PRESSED, RIGHT_CTRL_PRESSED, STD_INPUT_HANDLE,
+        SetConsoleMode, SetStdHandle, WriteConsoleInputW,
     };
+
+    fn key(vk: u16, unit: u16, down: bool, repeats: u16) -> INPUT_RECORD {
+        INPUT_RECORD {
+            EventType: KEY_EVENT as u16,
+            Event: INPUT_RECORD_0 {
+                KeyEvent: KEY_EVENT_RECORD {
+                    bKeyDown: down.into(),
+                    wVirtualKeyCode: vk,
+                    wRepeatCount: repeats,
+                    uChar: KEY_EVENT_RECORD_0 { UnicodeChar: unit },
+                    ..Default::default()
+                },
+            },
+        }
+    }
+
+    fn send(console: &File, records: &[INPUT_RECORD]) {
+        let count = u32::try_from(records.len()).unwrap();
+        let mut written = 0;
+        // SAFETY: The child owns its console. records has count initialized entries.
+        assert_ne!(
+            unsafe {
+                WriteConsoleInputW(
+                    console.as_raw_handle(),
+                    records.as_ptr(),
+                    count,
+                    &mut written,
+                )
+            },
+            0
+        );
+        assert_eq!(written, count);
+    }
+
+    pub fn send_keys(console: &File) {
+        send(
+            console,
+            &b"wAsD".map(|c| key(c.to_ascii_uppercase().into(), c.into(), true, 1)),
+        );
+        send(
+            console,
+            &[0x26, 0x28, 0x27, 0x25].map(|vk| key(vk, 0, true, 1)),
+        );
+    }
+
+    pub fn send_interrupt(console: &File) {
+        send(console, &[key(0x43, 3, true, 1)]);
+    }
+
+    pub fn check_queue(console: &File, session: &mut TerminalInput) {
+        send(console, &[key(0x57, b'w'.into(), false, 1); 32]);
+        send(
+            console,
+            &[
+                key(0, 0x263a, true, 1),
+                key(0x1b, 0x1b, true, 1),
+                key(0x57, b'w'.into(), true, 5),
+            ],
+        );
+        assert_eq!(session.poll_event().unwrap(), None);
+        assert_eq!(session.poll_event().unwrap().unwrap().code, KeyCode::Escape);
+        let event = session.poll_event().unwrap().unwrap();
+        assert_eq!(event.code, KeyCode::Char('w'));
+        assert_eq!(event.repeat_count.get(), 5);
+        assert_eq!(session.poll_event().unwrap(), None);
+
+        for ctrl in [LEFT_CTRL_PRESSED, RIGHT_CTRL_PRESSED] {
+            let mut shortcut = key(0x43, 0, true, 1);
+            shortcut.Event.KeyEvent.dwControlKeyState = ctrl;
+            send(console, &[shortcut]);
+            assert_eq!(session.poll_event().unwrap().unwrap().code, KeyCode::CtrlC);
+        }
+    }
 
     pub fn attach() -> File {
         let mut pid = 0;
@@ -134,16 +252,18 @@ mod native {
         mode
     }
 
-    pub fn check_active(original: &CONSOLE_MODE, _console: &File) {
-        assert_eq!(
-            settings(),
-            original & !(ENABLE_LINE_INPUT | ENABLE_ECHO_INPUT)
-        );
+    pub fn check_active(original: &CONSOLE_MODE, _console: &File, interactive: bool) {
+        let mut expected = original & !(ENABLE_LINE_INPUT | ENABLE_ECHO_INPUT);
+        if interactive {
+            expected &= !ENABLE_PROCESSED_INPUT;
+        }
+        assert_eq!(settings(), expected);
     }
 }
 
 #[cfg(target_os = "linux")]
 mod native {
+    use super::{KeyCode, TerminalInput};
     use std::fs::File;
     use std::io::Write;
     use std::mem::MaybeUninit;
@@ -151,6 +271,39 @@ mod native {
     use std::ptr;
 
     const STDIN: i32 = libc::STDIN_FILENO;
+
+    fn send(mut master: &File, bytes: &[u8]) {
+        master.write_all(bytes).unwrap();
+        let mut fd = libc::pollfd {
+            fd: STDIN,
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        // SAFETY: The test owns stdin and fd is writable. Wait for PTY delivery.
+        assert_eq!(unsafe { libc::poll(&mut fd, 1, 1000) }, 1);
+        assert_eq!(fd.revents, libc::POLLIN);
+    }
+
+    pub fn send_keys(master: &File) {
+        send(master, b"wAsD\x1b[A\x1bOB\x1b[C\x1bOD");
+    }
+
+    pub fn send_interrupt(master: &File) {
+        send(master, b"\x1b[\x03");
+    }
+
+    pub fn check_queue(master: &File, session: &mut TerminalInput) {
+        send(master, &[&[b'\t'; 32][..], b"w\x1b["].concat());
+        assert_eq!(session.poll_event().unwrap(), None);
+        assert_eq!(
+            session.poll_event().unwrap().unwrap().code,
+            KeyCode::Char('w')
+        );
+        assert_eq!(session.poll_event().unwrap(), None);
+        send(master, b"A");
+        assert_eq!(session.poll_event().unwrap().unwrap().code, KeyCode::Up);
+        assert_eq!(session.poll_event().unwrap(), None);
+    }
 
     pub fn attach() -> File {
         let (mut master, mut slave) = (-1, -1);
@@ -217,7 +370,7 @@ mod native {
         settings()
     }
 
-    pub fn check_active(original: &Settings, mut master: &File) {
+    pub fn check_active(original: &Settings, mut master: &File, interactive: bool) {
         let active = settings();
         assert_eq!(
             active.local & (libc::ICANON | libc::ECHO | libc::ECHONL | libc::IEXTEN),
@@ -232,6 +385,13 @@ mod native {
         assert_eq!(active.control, original.control);
         assert_eq!(active.chars[libc::VMIN], 0);
         assert_eq!(active.chars[libc::VTIME], 0);
+        let mut expected = original.chars;
+        expected[libc::VMIN] = 0;
+        expected[libc::VTIME] = 0;
+        if interactive {
+            expected[libc::VINTR] = libc::_POSIX_VDISABLE;
+        }
+        assert_eq!(active.chars, expected);
 
         let mut key = 0_u8;
         // SAFETY: Each read writes at most one byte into key.
@@ -249,5 +409,28 @@ mod native {
         assert_eq!(fds[1].revents, 0);
         assert_eq!(read(&mut key), 1);
         assert_eq!(key, b'w');
+    }
+
+    pub fn check_custom_interrupt_and_disconnect(master: File) {
+        let mut custom = attributes();
+        custom.c_lflag |= libc::ISIG;
+        custom.c_cc[libc::VINTR] = 0x07;
+        // SAFETY: stdin is the child's private PTY and custom is initialized.
+        assert_eq!(unsafe { libc::tcsetattr(STDIN, libc::TCSANOW, &custom) }, 0);
+        let original = settings();
+        let mut session = TerminalInput::enter_interactive().unwrap();
+        assert_eq!(settings().chars[libc::VINTR], 0x07);
+        send_interrupt(&master);
+        assert_eq!(session.poll_event().unwrap().unwrap().code, KeyCode::CtrlC);
+        session.finish().unwrap();
+        assert_eq!(settings(), original);
+
+        let mut session = TerminalInput::enter_interactive().unwrap();
+        drop(master);
+        assert!(session.poll_event().is_err());
+        assert!(session.finish().is_err());
+        // Even a failed restoration must release the exclusive session.
+        let _replacement = attach();
+        TerminalInput::enter().unwrap().finish().unwrap();
     }
 }

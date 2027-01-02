@@ -158,7 +158,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 | [`lighting`](https://docs.rs/ascirox/0.3.0-alpha.1/ascirox/lighting/) | Compute surface brightness from a directional light and an ambient floor. |
 | [`renderer`](https://docs.rs/ascirox/0.3.0-alpha.1/ascirox/renderer/) | Draw meshes, map brightness to glyphs, test depth and read the finished frame. |
 | [`output`](https://github.com/Rinneway/ascirox/tree/main/src/output) | Fit frames to the terminal, write plain ASCII or display frames in an ANSI session (repository checkout only). |
-| [`input`](https://github.com/Rinneway/ascirox/tree/main/src/input) | Temporarily disable line editing and echo on standard input (repository checkout only). |
+| [`input`](https://github.com/Rinneway/ascirox/tree/main/src/input) | Poll printable ASCII, arrows, Escape and Ctrl+C on Windows and Linux (repository checkout only). |
 
 Coordinates use `f32`. The library uses `f64` for intermediate calculations
 such as dot products, surface normals and screen-space edge tests.
@@ -350,34 +350,52 @@ termination can skip cleanup, so arrange an orderly exit in your application.
 </details>
 
 <details>
-<summary>Manage terminal input on Windows and Linux (repository checkout only)</summary>
+<summary>Poll terminal keys on Windows and Linux (repository checkout only)</summary>
 
-`TerminalInput` changes the mode of standard input independently of
-`output::Terminal`. It leaves queued input, output settings and the
-terminal's existing Ctrl+C policy alone. It does not read keys or install
-signal handlers. Use one session at a time and give it exclusive access to
-the input mode.
+`TerminalInput::enter()` disables line editing and echo while preserving
+the terminal's Ctrl+C policy. Use `enter_interactive()` when your loop
+handles Ctrl+C and needs time to restore the screen before exiting.
+Both modes leave output settings alone. Give the session exclusive access
+to the input queue and mode until it ends.
 
 ```rust
-use ascirox::input::TerminalInput;
+use ascirox::input::{KeyCode, TerminalInput};
 use std::io;
+use std::time::Duration;
 
-fn with_input(run: impl FnOnce() -> io::Result<()>) -> io::Result<()> {
-    let input = TerminalInput::enter()?;
-    let result = run();
-    let restored = input.finish();
-    result.and(restored)
+fn run(mut draw: impl FnMut(f32) -> io::Result<()>) -> io::Result<()> {
+    let mut input = TerminalInput::enter_interactive()?;
+    let mut yaw = 0.0;
+    'frames: loop {
+        for _ in 0..32 {
+            let Some(event) = input.poll_event()? else { break };
+            let step = 5.0_f32.to_radians() * f32::from(event.repeat_count.get());
+            match event.code {
+                KeyCode::Left | KeyCode::Char('a' | 'A') => yaw -= step,
+                KeyCode::Right | KeyCode::Char('d' | 'D') => yaw += step,
+                KeyCode::Escape | KeyCode::CtrlC => break 'frames,
+                _ => {}
+            }
+        }
+        draw(yaw)?;
+        std::thread::sleep(Duration::from_millis(16));
+    }
+    input.finish()
 }
 ```
 
-On Linux, a terminal read can return zero bytes when no input is ready.
-On Windows, disabling line input still allows reads to wait for a key.
-Redirected input returns an I/O error. A second active session returns
-`AlreadyExists`.
+`poll_event()` returns `Ok(None)` when no complete key is ready within
+the current poll. Unsupported keys and releases are ignored. Windows can
+group several repeats into one event. Linux reports each press separately
+and recognizes both CSI and SS3 arrow sequences. A lone Escape on Linux
+requires a later poll at least 30 ms after the first byte. Poll regularly
+to distinguish it from a sequence prefix. Alt combinations, Unicode text
+input and held-key state are outside this interface.
 
-`finish()` reports restoration errors. Dropping the session early attempts
-the same restoration. An unhandled interrupt or forced exit can bypass
-cleanup. Use an orderly shutdown when running an interactive loop.
+Redirected input returns an I/O error. A second active session returns
+`AlreadyExists`. Call `finish()` to check restoration errors. Dropping the
+session also attempts restoration. Neither mode installs signal handlers.
+External signals and forced exits can still bypass cleanup.
 
 </details>
 
